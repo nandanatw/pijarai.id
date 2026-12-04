@@ -80,4 +80,137 @@ describe("ProviderRegistrationService", () => {
     expect(created.valueCiphertext).toBe("enc(sk-secret)");
     expect(created.valueCiphertext).not.toBe("sk-secret");
   });
+
+  it("uses the saved URL without duplicating /v1", async () => {
+    const { service, upstream } = makeService({
+      id: "cfg1", valueCiphertext: "enc(sk-master)", baseUrl: "https://upstream.example/v1/",
+    });
+    await service.registerTier(TokenTier.REGULAR);
+    expect(upstream.createProviderNode).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: "https://upstream.example/v1", prefix: "weizerouter-regular" }),
+    );
+  });
+
+  it("reports partial registration without exposing upstream secrets", async () => {
+    const { service, upstream } = makeService({ id: "cfg1", valueCiphertext: "enc(sk-secret)" });
+    upstream.createProviderConnection.mockRejectedValueOnce(new Error("echo sk-secret"));
+    const result = await service.registerAll();
+    expect(result.results.map((r) => r.tier)).toEqual([TokenTier.PREMIUM]);
+    expect(result.errors.map((r) => r.tier)).toEqual([TokenTier.REGULAR]);
+    expect(JSON.stringify(result)).not.toContain("sk-secret");
+  });
+
+  it("reuses successful registration instead of creating duplicate connections", async () => {
+    const { service, upstream } = makeService({
+      id: "cfg1", valueCiphertext: "enc(sk-secret)",
+      status: "registered:existing-node:existing-connection", baseUrl: "https://upstream.example",
+    });
+    const result = await service.registerAll(true);
+    expect(result.results).toHaveLength(2);
+    expect(result.errors).toHaveLength(0);
+    expect(result.results[0]?.nodeId).toBe("existing-node");
+    expect(upstream.createProviderNode).not.toHaveBeenCalled();
+  });
+
+  it("retries only the tier that was not registered", async () => {
+    const { service, prisma, upstream } = makeService({
+      id: "premium", valueCiphertext: "enc(sk-secret)", status: "configured",
+    });
+    prisma.providerConfig.findFirst.mockResolvedValueOnce({
+      id: "regular", valueCiphertext: "enc(sk-secret)", status: "registered:node-r:conn-r",
+    });
+    const result = await service.registerAll(true);
+    expect(result.results).toHaveLength(2);
+    expect(upstream.createProviderNode).toHaveBeenCalledTimes(1);
+    expect(upstream.createProviderNode).toHaveBeenCalledWith(expect.objectContaining({ prefix: "weizerouter-premium" }));
+  });
+
+  describe("single-key setup", () => {
+    function setup(rows: Array<{ tier: TokenTier; valueCiphertext: string; baseUrl?: string; status?: string }> = []) {
+      const providerConfig = {
+        findMany: jest.fn(async () => rows),
+        upsert: jest.fn(async () => ({})),
+      };
+      const prisma = {
+        providerConfig,
+        $transaction: jest.fn(async (run: (tx: { providerConfig: typeof providerConfig }) => Promise<void>) =>
+          run({ providerConfig })),
+      };
+      const service = new ProviderRegistrationService(prisma as never, crypto as never, {} as never);
+      const register = jest.spyOn(service, "registerAll").mockResolvedValue({ results: [], errors: [] });
+      return { service, prisma, providerConfig, register };
+    }
+
+    it("encrypts one key for both tiers before registering", async () => {
+      const { service, providerConfig, register, prisma } = setup();
+      await service.connect("https://upstream.example/v1/", "sk-shared");
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      for (const tier of [TokenTier.REGULAR, TokenTier.PREMIUM]) {
+        expect(providerConfig.upsert).toHaveBeenCalledWith(expect.objectContaining({
+          create: expect.objectContaining({ tier, valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example" }),
+          update: expect.objectContaining({ valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example" }),
+        }));
+      }
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(register).toHaveBeenCalledWith(true);
+    });
+
+    it("preserves registration metadata when the URL and key are unchanged", async () => {
+      const { service, providerConfig } = setup([TokenTier.REGULAR, TokenTier.PREMIUM].map((tier) => ({
+        tier, valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example", status: "registered:node:conn",
+      })));
+      await service.connect("https://upstream.example/v1/", "sk-shared");
+      expect(providerConfig.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        update: { valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example" },
+      }));
+    });
+
+    it("preserves distinct legacy keys when the key is blank", async () => {
+      const { service, providerConfig } = setup([
+        { tier: TokenTier.REGULAR, valueCiphertext: "enc(old-regular)" },
+        { tier: TokenTier.PREMIUM, valueCiphertext: "enc(old-premium)" },
+      ]);
+      await service.connect("https://upstream.example", " ");
+      expect(providerConfig.upsert).toHaveBeenNthCalledWith(1, expect.objectContaining({
+        update: expect.objectContaining({ valueCiphertext: "enc(old-regular)" }),
+      }));
+      expect(providerConfig.upsert).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        update: expect.objectContaining({ valueCiphertext: "enc(old-premium)" }),
+      }));
+    });
+
+    it("requires a key for incomplete configuration without writing", async () => {
+      const { service, providerConfig, register } = setup();
+      await expect(service.connect("https://upstream.example")).rejects.toThrow(/master API key/);
+      expect(providerConfig.upsert).not.toHaveBeenCalled();
+      expect(register).not.toHaveBeenCalled();
+    });
+
+    it.each(["not-a-url", "ftp://example.com", "https://user:secret@example.com", "https://example.com?key=secret", "http://169.254.169.254"])(
+      "rejects invalid base URL %s before saving", async (url) => {
+        const { service, prisma } = setup();
+        await expect(service.connect(url, "sk-shared")).rejects.toThrow();
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it("does not register when persistence fails", async () => {
+      const { service, prisma, register } = setup();
+      prisma.$transaction.mockRejectedValueOnce(new Error("write failed"));
+      await expect(service.connect("https://upstream.example", "sk-shared")).rejects.toThrow("write failed");
+      expect(register).not.toHaveBeenCalled();
+    });
+
+    it("returns settings without revealing stored secrets", async () => {
+      const { service } = setup([
+        { tier: TokenTier.REGULAR, valueCiphertext: "enc(sk-secret)" },
+        { tier: TokenTier.PREMIUM, valueCiphertext: "enc(sk-secret)" },
+      ]);
+      const settings = await service.settings();
+      expect(settings.configured).toBe(true);
+      expect(settings.tiers).toHaveLength(2);
+      expect(JSON.stringify(settings)).not.toContain("sk-secret");
+      expect(JSON.stringify(settings)).not.toContain("valueCiphertext");
+    });
+  });
 });

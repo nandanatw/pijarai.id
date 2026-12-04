@@ -3,137 +3,84 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
-interface ProviderRow {
-  id: string;
-  kind: string;
-  tier: string | null;
-  status: string;
-  configured: boolean;
-}
-
 export default function AdminProvidersPage() {
-  const [providers, setProviders] = useState<ProviderRow[]>([]);
-  const [kind, setKind] = useState("WEIZEROUTER_MASTER");
-  const [tier, setTier] = useState("REGULAR");
+  const [settings, setSettings] = useState<Awaited<ReturnType<typeof api.admin.providerSettings>> | null>(null);
+  const [baseUrl, setBaseUrl] = useState("");
   const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  async function refresh() {
-    try {
-      setProviders(await api.admin.providers());
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
   useEffect(() => {
-    void refresh();
+    let active = true;
+    api.admin.providerSettings().then((value) => {
+      if (!active) return;
+      setSettings(value);
+      setBaseUrl(value.baseUrl);
+    }).catch((e) => {
+      if (active) setError((e as Error).message);
+    });
+    return () => { active = false; };
   }, []);
 
-  async function save() {
+  async function connect(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
     setError("");
     setNotice("");
     try {
-      await api.admin.upsertProvider(
-        kind,
-        secret,
-        kind === "WEIZEROUTER_MASTER" ? tier : undefined,
-      );
+      const result = await api.admin.connectProvider(baseUrl.trim(), secret.trim() || undefined);
       setSecret("");
-      setNotice("Master key disimpan (terenkripsi).");
-      await refresh();
+      if (result.errors.length) {
+        setError(`Konfigurasi tersimpan, tetapi belum semua tier terdaftar. ${result.errors.map((item) => `${item.tier}: ${item.error}`).join(" ")}`);
+      } else {
+        setNotice("Konfigurasi tersimpan dan kedua tier terdaftar di 9Router. Sinkronkan model di halaman Models.");
+      }
+      const value = await api.admin.providerSettings();
+      setSettings(value);
+      setBaseUrl(value.baseUrl);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function register() {
-    setError("");
-    setNotice("");
-    try {
-      const res = await api.admin.registerProviders();
-      const ok = res.results.map((r) => r.tier).join(", ");
-      const errs = res.errors.map((e) => `${e.tier}: ${e.error}`).join("; ");
-      setNotice(`Terdaftar: ${ok || "—"}.${errs ? ` Gagal: ${errs}` : ""}`);
-      await refresh();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
+  const registered = settings?.tiers.every((tier) => tier.status.startsWith("registered:"));
 
   return (
     <div>
       <div className="hero">
-        <h1>Providers</h1>
-        <p>Simpan master key WeizeRouter, lalu daftarkan ke 9Router sebagai node dua vault.</p>
+        <h1>Provider Upstream</h1>
+        <p>Satu Base URL dan master API key untuk model Regular dan Premium.</p>
       </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
-      {notice && <p style={{ color: "var(--ok)" }}>{notice}</p>}
-
-      <div className="card" style={{ marginBottom: 16 }}>
-        <h3>Simpan Master Key</h3>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="WEIZEROUTER_MASTER">WEIZEROUTER_MASTER</option>
-            <option value="NINEROUTER_ADMIN">NINEROUTER_ADMIN</option>
-          </select>
-          {kind === "WEIZEROUTER_MASTER" && (
-            <select value={tier} onChange={(e) => setTier(e.target.value)}>
-              <option value="REGULAR">REGULAR</option>
-              <option value="PREMIUM">PREMIUM</option>
-            </select>
-          )}
-          <input
-            type="password"
-            placeholder="Secret / API key"
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-            style={{ flex: 1, minWidth: 240 }}
-          />
-          <button onClick={save} disabled={!secret}>
-            Simpan
-          </button>
-          <button onClick={register}>Daftarkan ke 9Router</button>
-        </div>
-      </div>
-
-      <div className="card">
-        <table>
-          <thead>
-            <tr>
-              <th>Kind</th>
-              <th>Tier</th>
-              <th>Status</th>
-              <th>Terkonfigurasi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {providers.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="sub">
-                  Belum ada konfigurasi.
-                </td>
-              </tr>
-            ) : (
-              providers.map((p) => (
-                <tr key={p.id}>
-                  <td>{p.kind}</td>
-                  <td>{p.tier ?? "—"}</td>
-                  <td>
-                    <code>{p.status}</code>
-                  </td>
-                  <td>
-                    <span className={`badge ${p.configured ? "ok" : "warn"}`}>
-                      {p.configured ? "ya" : "belum"}
-                    </span>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      {error && <p role="alert" style={{ color: "var(--err)" }}>{error}</p>}
+      {notice && <p role="status" style={{ color: "var(--ok)" }}>{notice}</p>}
+      <form className="card" onSubmit={connect} style={{ maxWidth: 640 }}>
+        <h3>Koneksi WeizeRouter</h3>
+        <p className="sub">
+          Status: {settings ? registered ? "Terdaftar di 9Router" : settings.configured ? "Key tersimpan, belum semua tier terdaftar" : "Belum lengkap" : "Memuat konfigurasi..."}
+        </p>
+        {settings?.mixedBaseUrls && <p role="alert">Konfigurasi lama memiliki URL berbeda. Menyimpan akan memakai URL di bawah untuk kedua tier.</p>}
+        <label style={{ display: "block", marginBottom: 12 }}>
+          Base URL
+          <input type="url" required value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder="https://weizerouter.com" disabled={busy} style={{ width: "100%" }} />
+        </label>
+        <label style={{ display: "block", marginBottom: 12 }}>
+          Master API Key
+          <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
+            required={!settings?.configured} autoComplete="new-password" disabled={busy}
+            placeholder={settings?.configured ? "Kosongkan untuk mempertahankan key tersimpan" : "Masukkan master API key"}
+            style={{ width: "100%" }} />
+        </label>
+        <p className="sub">Key baru digunakan untuk kedua tier dan disimpan terenkripsi. Key lama tidak ditampilkan. Kategori dan tarif tetap diatur per model.</p>
+        <button type="submit" disabled={busy || !settings || !baseUrl.trim() || (!settings.configured && !secret.trim())}>
+          {busy ? "Menghubungkan..." : "Simpan & Hubungkan"}
+        </button>
+        <p className="sub">Pendaftaran bukan tes inferensi. Koneksi yang sudah terdaftar dipakai kembali jika pengaturan tidak berubah.</p>
+        <a href="/admin/models">Kelola dan sinkronkan model</a>
+      </form>
     </div>
   );
 }

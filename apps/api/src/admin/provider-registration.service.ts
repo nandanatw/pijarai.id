@@ -22,9 +22,9 @@ export interface RegistrationResult {
  * openai-compatible provider nodes + key connections. This is the step that
  * turns a stored `ProviderConfig` secret into a working upstream route.
  *
- * Idempotent-ish: re-running creates a fresh node/connection and records the
- * new ids in the ProviderConfig status field, so an admin can re-register after
- * a key rotation.
+ * The combined setup reuses successful registrations when settings are unchanged.
+ * Changed credentials create fresh nodes/connections; previous remote resources
+ * are not deleted automatically.
  */
 @Injectable()
 export class ProviderRegistrationService {
@@ -44,6 +44,73 @@ export class ProviderRegistrationService {
     return tier === TokenTier.PREMIUM ? "WeizeRouter Premium" : "WeizeRouter Regular";
   }
 
+  private normalizeBaseUrl(value: string): string {
+    let url: URL;
+    try {
+      url = new URL(value.trim());
+    } catch {
+      throw new BadRequestException("Base URL tidak valid.");
+    }
+    if (
+      !["http:", "https:"].includes(url.protocol) || url.username || url.password ||
+      url.search || url.hash ||
+      ["169.254.169.254", "metadata.google.internal"].includes(url.hostname)
+    ) {
+      throw new BadRequestException("Gunakan Base URL HTTP/HTTPS tanpa kredensial, query, atau fragment.");
+    }
+    return url.toString().replace(/\/+$/, "").replace(/\/v1$/, "");
+  }
+
+  async settings() {
+    const configs = await this.prisma.providerConfig.findMany({
+      where: { kind: ProviderConfigKind.WEIZEROUTER_MASTER },
+    });
+    const tiers = [TokenTier.REGULAR, TokenTier.PREMIUM].map((tier) => {
+      const config = configs.find((c) => c.tier === tier);
+      return { tier, configured: Boolean(config?.valueCiphertext), status: config?.status ?? "unconfigured" };
+    });
+    const urls = [...new Set(configs.filter((c) => c.tier !== null).map((c) =>
+      this.normalizeBaseUrl(c.baseUrl ?? process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com"),
+    ))];
+    return {
+      baseUrl: urls[0] ?? this.normalizeBaseUrl(process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com"),
+      mixedBaseUrls: urls.length > 1,
+      configured: tiers.every((t) => t.configured),
+      tiers,
+    };
+  }
+
+  async connect(baseUrl: string, secret?: string): Promise<RegistrationResult> {
+    const normalizedUrl = this.normalizeBaseUrl(baseUrl);
+    const key = secret?.trim();
+    // Save both tiers together; remote registration happens after the transaction.
+    await this.prisma.$transaction(async (tx) => {
+      const configs = await tx.providerConfig.findMany({
+        where: { kind: ProviderConfigKind.WEIZEROUTER_MASTER },
+      });
+      const tiers = [TokenTier.REGULAR, TokenTier.PREMIUM];
+      if (!key && tiers.some((tier) => !configs.find((c) => c.tier === tier)?.valueCiphertext)) {
+        throw new BadRequestException("Masukkan master API key untuk mengonfigurasi kedua tier.");
+      }
+      for (const tier of tiers) {
+        const existing = configs.find((c) => c.tier === tier);
+        const unchanged = existing &&
+          (!key || this.crypto.decrypt(existing.valueCiphertext) === key) &&
+          this.normalizeBaseUrl(existing.baseUrl ?? process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com") === normalizedUrl;
+        const valueCiphertext = unchanged ? existing.valueCiphertext : key ? this.crypto.encrypt(key) : existing!.valueCiphertext;
+        await tx.providerConfig.upsert({
+          where: { kind_tier: { kind: ProviderConfigKind.WEIZEROUTER_MASTER, tier } },
+          create: { kind: ProviderConfigKind.WEIZEROUTER_MASTER, tier, valueCiphertext, baseUrl: normalizedUrl, status: "configured" },
+          update: {
+            valueCiphertext, baseUrl: normalizedUrl,
+            ...(!unchanged ? { status: "configured", lastCheckedAt: null } : {}),
+          },
+        });
+      }
+    });
+    return this.registerAll(true);
+  }
+
   /** Register one tier. Master key must already exist in ProviderConfig. */
   async registerTier(tier: TokenTier, explicitKey?: string): Promise<RegisteredProvider> {
     const config = await this.prisma.providerConfig.findFirst({
@@ -56,7 +123,7 @@ export class ProviderRegistrationService {
       );
     }
 
-    const baseUrl = process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com";
+    const baseUrl = this.normalizeBaseUrl(config?.baseUrl ?? process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com");
     const prefix = this.prefixFor(tier);
     const name = this.nodeNameFor(tier);
 
@@ -64,7 +131,7 @@ export class ProviderRegistrationService {
     const node = await this.upstream.createProviderNode({
       name,
       prefix,
-      baseUrl: `${baseUrl}/v1`.replace(/\/v1\/v1$/, "/v1"),
+      baseUrl: `${baseUrl}/v1`,
       type: "openai-compatible",
       apiType: "chat",
     });
@@ -100,14 +167,28 @@ export class ProviderRegistrationService {
   }
 
   /** Register both tiers; returns per-tier results (partial failures reported). */
-  async registerAll(): Promise<RegistrationResult> {
+  async registerAll(reuseRegistered = false): Promise<RegistrationResult> {
     const results: RegisteredProvider[] = [];
     const errors: Array<{ tier: TokenTier; error: string }> = [];
     for (const tier of [TokenTier.REGULAR, TokenTier.PREMIUM]) {
       try {
+        if (reuseRegistered) {
+          const config = await this.prisma.providerConfig.findFirst({
+            where: { kind: ProviderConfigKind.WEIZEROUTER_MASTER, tier },
+          });
+          const match = config?.status.match(/^registered:([^:]+):([^:]+)$/);
+          if (match) {
+            results.push({
+              tier, nodeId: match[1]!, connectionId: match[2]!,
+              baseUrl: this.normalizeBaseUrl(config!.baseUrl ?? process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com"),
+            });
+            continue;
+          }
+        }
         results.push(await this.registerTier(tier));
-      } catch (error) {
-        errors.push({ tier, error: (error as Error).message });
+      } catch {
+        // Upstream errors may echo submitted credentials; never return them.
+        errors.push({ tier, error: "Pendaftaran gagal. Periksa Base URL, master key, dan akses admin 9Router." });
       }
     }
     return { results, errors };

@@ -243,6 +243,21 @@ export const api = {
       request<
         Array<{ id: string; kind: string; tier: string | null; status: string; configured: boolean }>
       >("/admin/providers"),
+    providerSettings: () =>
+      request<{
+        baseUrl: string;
+        mixedBaseUrls: boolean;
+        configured: boolean;
+        tiers: Array<{ tier: string; configured: boolean; status: string }>;
+      }>("/admin/providers/settings"),
+    connectProvider: (baseUrl: string, secret?: string) =>
+      request<{
+        results: Array<{ tier: string; nodeId: string; connectionId: string }>;
+        errors: Array<{ tier: string; error: string }>;
+      }>("/admin/providers/connect", {
+        method: "POST",
+        body: JSON.stringify({ baseUrl, ...(secret ? { secret } : {}) }),
+      }),
     upsertProvider: (kind: string, secret: string, tier?: string) =>
       request("/admin/providers", {
         method: "POST",

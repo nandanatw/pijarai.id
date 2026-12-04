@@ -443,6 +443,7 @@ model ProviderConfig {
   kind            ProviderConfigKind
   tier            TokenTier?
   valueCiphertext String
+  baseUrl         String?
   status          String             @default("unconfigured")
   lastCheckedAt   DateTime?
   createdAt       DateTime           @default(now())

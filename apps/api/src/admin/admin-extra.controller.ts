@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Logger,
   Param,
   Patch,
   Post,
@@ -82,6 +83,15 @@ export class AdminPackagesController {
   }
 }
 
+class ConnectProviderDto {
+  @IsString()
+  baseUrl!: string;
+
+  @IsOptional()
+  @IsString()
+  secret?: string;
+}
+
 class UpsertProviderDto {
   @IsIn([ProviderConfigKind.WEIZEROUTER_MASTER, ProviderConfigKind.NINEROUTER_ADMIN])
   kind!: ProviderConfigKind;
@@ -97,12 +107,40 @@ class UpsertProviderDto {
 @Controller("admin/providers")
 @Roles(CustomerRole.ADMIN)
 export class AdminProvidersController {
+  private readonly logger = new Logger(AdminProvidersController.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
     private readonly registration: ProviderRegistrationService,
   ) {}
+
+  @Get("settings")
+  settings() {
+    return this.registration.settings();
+  }
+
+  @Post("connect")
+  async connect(@CurrentUser() admin: AuthUser, @Body() dto: ConnectProviderDto) {
+    const result = await this.registration.connect(dto.baseUrl, dto.secret);
+    try {
+      await this.audit.record({
+        actorType: "ADMIN",
+        actorId: admin.id,
+        action: "PROVIDER_CONNECT",
+        entity: "ProviderConfig",
+        after: {
+          registered: result.results.map((r) => ({ tier: r.tier, nodeId: r.nodeId })),
+          failedTiers: result.errors.map((e) => e.tier),
+        },
+      });
+    } catch {
+      // Registration already committed; do not misreport it as a failed save.
+      this.logger.error(`PROVIDER_CONNECT audit failed for admin ${admin.id}`);
+    }
+    return result;
+  }
 
   @Get()
   async list() {
