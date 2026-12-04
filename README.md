@@ -21,7 +21,18 @@ docker/
   compose.dev.yml / compose.prod.yml / Caddyfile
 ```
 
-## Quick start
+## Deploy ke produksi
+
+Lihat **[DEPLOY.md](./DEPLOY.md)** untuk panduan lengkap (VPS + Cloudflare).
+Ringkasnya, di VPS:
+
+```bash
+git clone https://github.com/nandanatw/pijarai.id.git && cd pijarai.id
+bash scripts/init-env.sh     # generate .env otomatis (catat password admin)
+bash scripts/deploy.sh       # build + migrate + seed + up semua service
+```
+
+## Quick start (development)
 
 ```bash
 corepack enable
