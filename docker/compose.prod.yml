@@ -90,10 +90,12 @@ services:
     build:
       context: ..
       dockerfile: docker/console.Dockerfile
+      args:
+        API_BASE_URL: https://api.pijarai.id
     restart: unless-stopped
     environment:
       NODE_ENV: production
-      API_BASE_URL: http://api:3001
+      API_BASE_URL: https://api.pijarai.id
     expose:
       - "3002"
     depends_on:
