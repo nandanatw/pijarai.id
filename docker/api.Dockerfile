@@ -15,9 +15,11 @@ COPY packages/types/package.json packages/types/
 COPY packages/upstream/package.json packages/upstream/
 COPY packages/nine-router/package.json packages/nine-router/
 COPY apps/api/package.json apps/api/
+# Optional mirror for slow/flaky networks (set NPM_REGISTRY in .env).
+ARG NPM_REGISTRY
 # Cache the pnpm store so re-builds reuse packages instead of re-downloading from npm.
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --frozen-lockfile --store-dir=/pnpm/store
+    pnpm install --frozen-lockfile --store-dir=/pnpm/store ${NPM_REGISTRY:+--registry=$NPM_REGISTRY}
 
 FROM deps AS build
 COPY tsconfig.base.json ./

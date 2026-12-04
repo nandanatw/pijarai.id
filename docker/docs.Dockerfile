@@ -6,8 +6,9 @@ WORKDIR /app
 FROM base AS deps
 COPY .npmrc pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
 COPY apps/docs/package.json apps/docs/
+ARG NPM_REGISTRY
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --frozen-lockfile --store-dir=/pnpm/store
+    pnpm install --frozen-lockfile --store-dir=/pnpm/store ${NPM_REGISTRY:+--registry=$NPM_REGISTRY}
 
 FROM deps AS build
 COPY tsconfig.base.json ./
