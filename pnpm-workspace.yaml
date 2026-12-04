@@ -2,19 +2,13 @@ packages:
   - "apps/*"
   - "packages/*"
 
+# pnpm 11 requires explicit approval for dependencies that run native build
+# scripts. Without this, `pnpm install` fails in Docker (ERR_PNPM_IGNORED_BUILDS).
 allowBuilds:
-  '@nestjs/core': set this to true or false
-  '@prisma/client': set this to true or false
-  '@prisma/engines': set this to true or false
-  argon2: set this to true or false
-  msgpackr-extract: set this to true or false
-  prisma: set this to true or false
-
-onlyBuiltDependencies:
-  - "@nestjs/core"
-  - "@prisma/client"
-  - "@prisma/engines"
-  - "argon2"
-  - "msgpackr-extract"
-  - "prisma"
-  - "esbuild"
+  "@nestjs/core": true
+  "@prisma/client": true
+  "@prisma/engines": true
+  argon2: true
+  esbuild: true
+  msgpackr-extract: true
+  prisma: true
