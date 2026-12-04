@@ -12,10 +12,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-COMPOSE="docker compose -f docker/compose.prod.yml"
+COMPOSE="docker compose --env-file .env -f docker/compose.prod.yml"
 
-if [ ! -f .env ]; then
-  echo "❌ .env belum ada. Jalankan dulu: bash scripts/init-env.sh"
+if [ ! -s .env ]; then
+  echo "❌ .env belum ada atau kosong. Jalankan dulu: bash scripts/init-env.sh"
   exit 1
 fi
 
