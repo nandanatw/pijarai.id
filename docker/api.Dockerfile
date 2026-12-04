@@ -1,4 +1,9 @@
-FROM node:22-alpine AS base
+FROM node:22-slim AS base
+# Debian slim: glibc + OpenSSL tersedia, sehingga Prisma schema/query engine
+# terdeteksi dengan benar (menghindari masalah musl/openssl di Alpine).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 RUN corepack enable
 WORKDIR /app
 
@@ -27,6 +32,8 @@ COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/api ./apps/api
 COPY --from=build /app/pnpm-workspace.yaml /app/package.json ./
 # Install postgres client for pg_dump backups.
-RUN apk add --no-cache postgresql16-client
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client \
+ && rm -rf /var/lib/apt/lists/*
 EXPOSE 3001
 CMD ["node", "apps/api/dist/main.js"]

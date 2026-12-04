@@ -3,7 +3,10 @@
 // SELECT ... FOR UPDATE transaction (see apps/api billing service).
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // Include the Alpine/musl target so the query + schema engines load inside
+  // node:22-alpine containers (in addition to the local glibc target).
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
 }
 
 datasource db {

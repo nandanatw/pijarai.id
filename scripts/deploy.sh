@@ -31,7 +31,8 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-echo "▶ 3/4  Build image API + migrate + seed..."
+echo "▶ 3/4  Build image + migrate + seed..."
+$COMPOSE build api
 $COMPOSE run --rm api sh -lc "pnpm --filter @pijarai/api prisma:deploy && pnpm --filter @pijarai/api prisma:seed"
 
 echo "▶ 4/4  Menyalakan semua service (api, worker, console, docs, caddy)..."
