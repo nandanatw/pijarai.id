@@ -33,9 +33,10 @@ export class JobSchedulerService {
   private async enqueue(name: JobName, data: object): Promise<void> {
     // Stable jobId per minute bucket prevents duplicate enqueues if two
     // scheduler instances briefly overlap.
+    // BullMQ rejects ':' in custom job ids, so join with '-'.
     const bucket = Math.floor(Date.now() / 60_000);
     try {
-      await this.queue.add(name, data, { jobId: `${name}:${bucket}` });
+      await this.queue.add(name, data, { jobId: `${name}-${bucket}` });
     } catch (error) {
       this.logger.error(`Failed to enqueue ${name}: ${(error as Error).message}`);
     }

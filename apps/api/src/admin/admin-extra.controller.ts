@@ -46,8 +46,10 @@ export class AdminPackagesController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  list() {
-    return this.prisma.tokenPackage.findMany({ orderBy: { sortOrder: "asc" } });
+  async list() {
+    const packages = await this.prisma.tokenPackage.findMany({ orderBy: { sortOrder: "asc" } });
+    // BigInt is not JSON-serializable; expose token counts as numbers.
+    return packages.map((p) => ({ ...p, tokens: Number(p.tokens) }));
   }
 
   @Post()

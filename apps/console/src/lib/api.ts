@@ -67,7 +67,9 @@ async function refreshAccessToken(): Promise<boolean> {
 async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
   const run = async (): Promise<Response> => {
     const headers: Record<string, string> = {
-      "content-type": "application/json",
+      // Only declare a JSON body when one is actually sent; Fastify rejects an
+      // empty body that claims to be application/json.
+      ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
       ...((init.headers as Record<string, string>) ?? {}),
     };
     if (auth) {

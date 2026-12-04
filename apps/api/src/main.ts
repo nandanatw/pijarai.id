@@ -8,6 +8,14 @@ import cors from "@fastify/cors";
 import { AppModule } from "./app.module";
 import { AllExceptionsFilter } from "./common/all-exceptions.filter";
 
+// Prisma exposes token counts as BigInt, which JSON.stringify rejects. Token
+// balances stay well within Number.MAX_SAFE_INTEGER, so serialize as numbers.
+(BigInt.prototype as unknown as { toJSON: () => number }).toJSON = function toJSON(
+  this: bigint,
+): number {
+  return Number(this);
+};
+
 interface HttpConfig {
   corsOrigins: string[];
   trustProxy: boolean;
