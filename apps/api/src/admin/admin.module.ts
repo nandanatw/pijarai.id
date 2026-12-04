@@ -10,6 +10,7 @@ import {
   AdminSupportController,
 } from "./admin-extra.controller";
 import { AdminCustomersController, AdminAuditController } from "./admin-customers.controller";
+import { AdminBackupController } from "./admin-backup.controller";
 import { AuditService } from "./audit.service";
 import { ProviderRegistrationService } from "./provider-registration.service";
 
@@ -25,6 +26,7 @@ import { ProviderRegistrationService } from "./provider-registration.service";
     AdminSupportController,
     AdminCustomersController,
     AdminAuditController,
+    AdminBackupController,
   ],
   providers: [AuditService, ProviderRegistrationService],
   exports: [AuditService, ProviderRegistrationService],

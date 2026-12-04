@@ -3,6 +3,7 @@ import { QueueModule } from "./queue.module";
 import { ReconciliationService } from "./reconciliation.service";
 import { HoldsService } from "./holds.service";
 import { BackupService } from "./backup.service";
+import { RetentionService } from "./retention.service";
 import { JobsProcessor } from "./jobs.processor";
 
 /**
@@ -11,7 +12,7 @@ import { JobsProcessor } from "./jobs.processor";
  */
 @Module({
   imports: [QueueModule],
-  providers: [ReconciliationService, HoldsService, BackupService, JobsProcessor],
-  exports: [ReconciliationService],
+  providers: [ReconciliationService, HoldsService, BackupService, RetentionService, JobsProcessor],
+  exports: [ReconciliationService, BackupService],
 })
 export class JobsModule {}

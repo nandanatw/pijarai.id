@@ -30,6 +30,11 @@ export class JobSchedulerService {
     await this.enqueue(JobName.BACKUP, {});
   }
 
+  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  async scheduleRetention(): Promise<void> {
+    await this.enqueue(JobName.RETENTION, {});
+  }
+
   private async enqueue(name: JobName, data: object): Promise<void> {
     // Stable jobId per minute bucket prevents duplicate enqueues if two
     // scheduler instances briefly overlap.

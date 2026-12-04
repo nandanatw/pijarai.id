@@ -271,6 +271,10 @@ export const api = {
         results: Array<{ tier: string; nodeId: string; connectionId: string }>;
         errors: Array<{ tier: string; error: string }>;
       }>("/admin/providers/register", { method: "POST" }),
+    backups: () =>
+      request<{ dir: string; items: Array<{ name: string; sizeBytes: number; createdAt: string | null }> }>(
+        "/admin/backups",
+      ),
     reconciliation: () =>
       request<
         Array<{ id: string; startedAt: string; finishedAt: string | null; status: string; diffCount: number }>
@@ -313,3 +317,28 @@ export const api = {
       }>(`/admin/audit?page=${page}`),
   },
 };
+
+/**
+ * Downloads an authenticated file and triggers a browser save. A plain <a>
+ * cannot carry the bearer token, so fetch the bytes and use a blob URL.
+ */
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${path}`, { headers });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    const payload = text ? (JSON.parse(text) as { error?: { message?: string } }) : null;
+    throw new ApiError(res.status, payload?.error?.message ?? `Unduhan gagal (${res.status})`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}

@@ -6,6 +6,7 @@ import { parseRedisConnection } from "./queue.module";
 import { ReconciliationService } from "./reconciliation.service";
 import { HoldsService } from "./holds.service";
 import { BackupService } from "./backup.service";
+import { RetentionService } from "./retention.service";
 
 /**
  * BullMQ worker. Consumes the jobs enqueued by `JobSchedulerService` and
@@ -21,6 +22,7 @@ export class JobsProcessor implements OnModuleInit, OnModuleDestroy {
     private readonly reconciliation: ReconciliationService,
     private readonly holds: HoldsService,
     private readonly backup: BackupService,
+    private readonly retention: RetentionService,
   ) {}
 
   onModuleInit(): void {
@@ -53,6 +55,8 @@ export class JobsProcessor implements OnModuleInit, OnModuleDestroy {
         return this.holds.expireStaleHolds();
       case JobName.BACKUP:
         return this.backup.backup();
+      case JobName.RETENTION:
+        return this.retention.pruneUsageRecords();
       default:
         this.logger.warn(`Unknown job: ${job.name}`);
         return null;
