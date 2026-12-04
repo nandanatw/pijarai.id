@@ -1,12 +1,16 @@
 import { Controller, Get, Query } from "@nestjs/common";
 import { CustomerRole, CustomerStatus } from "@pijarai/types";
 import { PrismaService } from "../prisma";
+import { DiskService } from "../common/disk.service";
 import { Roles } from "../auth/auth.guard";
 
 @Controller("admin")
 @Roles(CustomerRole.ADMIN)
 export class AdminOverviewController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly disk: DiskService,
+  ) {}
 
   @Get("overview")
   async overview() {
@@ -28,6 +32,7 @@ export class AdminOverviewController {
       _sum: { billedTokens: true, promptTokens: true, completionTokens: true },
       _count: true,
     });
+    const diskUsage = await this.disk.usage();
     return {
       customers: { total: customers, active: activeCustomers },
       revenue: {
@@ -41,6 +46,14 @@ export class AdminOverviewController {
         promptTokens: usage._sum.promptTokens ?? 0,
         completionTokens: usage._sum.completionTokens ?? 0,
       },
+      disk: diskUsage
+        ? {
+            path: diskUsage.path,
+            totalBytes: diskUsage.totalBytes,
+            usedBytes: diskUsage.usedBytes,
+            usedRatio: diskUsage.usedRatio,
+          }
+        : null,
     };
   }
 

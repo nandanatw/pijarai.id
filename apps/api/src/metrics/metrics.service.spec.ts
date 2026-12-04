@@ -1,8 +1,11 @@
 import { MetricsService } from "./metrics.service";
+import { DiskService } from "../common/disk.service";
+
+const diskStub = { usage: async () => null } as unknown as DiskService;
 
 describe("MetricsService", () => {
   it("exposes gateway counters in Prometheus format", async () => {
-    const metrics = new MetricsService();
+    const metrics = new MetricsService(diskStub);
     metrics.holdsCreated.inc({ outcome: "accepted" });
     metrics.holdsCreated.inc({ outcome: "rejected" });
     metrics.recordBilled("REGULAR", false, 123);
@@ -17,7 +20,7 @@ describe("MetricsService", () => {
   });
 
   it("includes default process metrics", async () => {
-    const metrics = new MetricsService();
+    const metrics = new MetricsService(diskStub);
     const text = await metrics.scrape();
     expect(text).toContain("process_cpu_seconds_total");
   });

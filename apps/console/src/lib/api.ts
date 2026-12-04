@@ -275,6 +275,7 @@ export const api = {
       request<{ dir: string; items: Array<{ name: string; sizeBytes: number; createdAt: string | null }> }>(
         "/admin/backups",
       ),
+    runBackup: () => request<{ queued: boolean }>("/admin/backups/run", { method: "POST" }),
     reconciliation: () =>
       request<
         Array<{ id: string; startedAt: string; finishedAt: string | null; status: string; diffCount: number }>

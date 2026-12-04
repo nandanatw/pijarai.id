@@ -25,17 +25,37 @@ export default function AdminBackupsPage() {
   const [items, setItems] = useState<BackupRow[]>([]);
   const [dir, setDir] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
+  const [running, setRunning] = useState(false);
+
+  async function load() {
+    try {
+      const res = await api.admin.backups();
+      setItems(res.items);
+      setDir(res.dir);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   useEffect(() => {
-    api.admin
-      .backups()
-      .then((res) => {
-        setItems(res.items);
-        setDir(res.dir);
-      })
-      .catch((e) => setError((e as Error).message));
+    void load();
   }, []);
+
+  async function runBackup() {
+    setError("");
+    setNotice("");
+    setRunning(true);
+    try {
+      await api.admin.runBackup();
+      setNotice("Backup dimasukkan ke antrean. Muat ulang tabel beberapa saat lagi.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRunning(false);
+    }
+  }
 
   async function download(name: string) {
     setError("");
@@ -56,6 +76,15 @@ export default function AdminBackupsPage() {
         <p>Dump harian PostgreSQL (job 02:00). Unduh untuk menyimpan salinan di luar server.</p>
       </div>
       {error && <p style={{ color: "var(--err)" }}>{error}</p>}
+      {notice && <p style={{ color: "var(--ok)" }}>{notice}</p>}
+      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        <button onClick={runBackup} disabled={running}>
+          {running ? "Mengantre…" : "Buat backup sekarang"}
+        </button>
+        <button onClick={load} disabled={busy !== ""}>
+          Muat ulang
+        </button>
+      </div>
       {dir && <p className="sub">Direktori: <code>{dir}</code></p>}
       <div className="card">
         <table>

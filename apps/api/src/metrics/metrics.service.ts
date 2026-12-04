@@ -1,10 +1,12 @@
 import { Injectable } from "@nestjs/common";
 import {
   Counter,
+  Gauge,
   Histogram,
   Registry,
   collectDefaultMetrics,
 } from "prom-client";
+import { DiskService } from "../common/disk.service";
 
 /**
  * Prometheus metrics for the gateway and billing paths. Exposed at GET /metrics
@@ -50,8 +52,20 @@ export class MetricsService {
     registers: [this.registry],
   });
 
-  constructor() {
+  readonly diskUsedRatio = new Gauge({
+    name: "pijarai_disk_used_ratio",
+    help: "Filesystem used ratio (0-1) for the monitored path",
+    labelNames: ["path"] as const,
+    registers: [this.registry],
+  });
+
+  constructor(private readonly disk: DiskService) {
     collectDefaultMetrics({ register: this.registry });
+  }
+
+  async refreshHostMetrics(): Promise<void> {
+    const usage = await this.disk.usage();
+    if (usage) this.diskUsedRatio.set({ path: usage.path }, usage.usedRatio);
   }
 
   observeRequest(surface: string, model: string, outcome: string, seconds: number): void {
@@ -64,6 +78,7 @@ export class MetricsService {
   }
 
   async scrape(): Promise<string> {
+    await this.refreshHostMetrics();
     return this.registry.metrics();
   }
 
