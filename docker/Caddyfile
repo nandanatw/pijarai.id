@@ -1,0 +1,24 @@
+# PijarAI reverse proxy. TLS terminated here; api/console/docs are internal.
+{
+	email admin@pijarai.id
+}
+
+api.pijarai.id {
+	encode gzip
+	reverse_proxy api:3001
+}
+
+console.pijarai.id {
+	encode gzip
+	reverse_proxy console:3002
+}
+
+docs.pijarai.id {
+	encode gzip
+	reverse_proxy docs:3003
+}
+
+# Optional apex redirect to console.
+pijarai.id {
+	redir https://console.pijarai.id{uri} permanent
+}

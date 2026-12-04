@@ -1,0 +1,446 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Inject,
+  Post,
+  Req,
+  Res,
+  UnauthorizedException,
+  UseGuards,
+} from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import {
+  TokenTier,
+  type ChatCompletionRequest,
+  type UsageCounts,
+} from "@pijarai/types";
+import type { UpstreamProvider } from "@pijarai/upstream";
+import { PrismaService } from "../prisma";
+import { BillingService } from "../billing/billing.service";
+import { UPSTREAM_PROVIDER } from "../upstream/upstream.module";
+import { Public } from "../auth/auth.guard";
+import { RateLimit, RateLimitGuard } from "../common/rate-limit.guard";
+import { MetricsService } from "../metrics/metrics.service";
+import { GatewayService } from "./gateway.service";
+
+/** Upper bound on a single request body to bound hold size and upstream cost. */
+const MAX_REQUEST_BYTES = 1_000_000;
+
+/**
+ * OpenAI-compatible gateway. Auth is by customer API key (Bearer), NOT by JWT,
+ * so every route here is marked @Public() to bypass the JWT guard.
+ *
+ * Flow: authz key → resolve model/tier → HOLD → proxy+stream → SETTLE.
+ */
+@Controller("v1")
+export class GatewayController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly gateway: GatewayService,
+    private readonly billing: BillingService,
+    private readonly metrics: MetricsService,
+    @Inject(UPSTREAM_PROVIDER) private readonly upstream: UpstreamProvider,
+  ) {}
+
+  private extractBearer(request: FastifyRequest): string {
+    const header = request.headers["authorization"];
+    if (!header || !header.startsWith("Bearer ")) {
+      throw new UnauthorizedException("Missing Authorization: Bearer <key>");
+    }
+    return header.slice(7);
+  }
+
+  private async vaultFor(customerId: string, tier: TokenTier) {
+    const vault = await this.prisma.tokenVault.findUnique({
+      where: { customerId_tier: { customerId, tier } },
+    });
+    if (!vault) throw new BadRequestException(`No ${tier} vault for customer`);
+    return vault;
+  }
+
+  @Public()
+  @Get("models")
+  async models() {
+    const models = await this.prisma.model.findMany({
+      where: { enabled: true },
+      orderBy: { upstreamModelId: "asc" },
+    });
+    return {
+      object: "list",
+      data: models.map((m) => ({
+        id: m.upstreamModelId,
+        object: "model",
+        owned_by: m.provider,
+        pijarai: {
+          tier: m.tier,
+          display_name: m.displayName,
+          context_window: m.contextWindow,
+          max_output: m.maxOutput,
+        },
+      })),
+    };
+  }
+
+  @Public()
+  @Post("chat/completions")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 60, windowSeconds: 60, scope: "apiKey" })
+  async chatCompletions(
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+    @Body() body: ChatCompletionRequest,
+  ): Promise<void> {
+    if (!body?.model || !Array.isArray(body.messages)) {
+      throw new BadRequestException("`model` and `messages` are required");
+    }
+    // Guard against oversized bodies that would inflate the hold estimate and
+    // upstream cost (the 10MB transport cap is the outer limit).
+    const bodyBytes = JSON.stringify(body).length;
+    if (bodyBytes > MAX_REQUEST_BYTES) {
+      throw new BadRequestException(`Request too large (${bodyBytes} bytes, max ${MAX_REQUEST_BYTES})`);
+    }
+
+    const rawKey = this.extractBearer(request);
+    const auth = await this.gateway.authenticate(rawKey);
+    const model = await this.gateway.resolveModel(body.model);
+    const vault = await this.vaultFor(auth.customer.id, model.tier);
+    const requestId = `req_${randomUUID()}`;
+
+    const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
+    const { tokens: holdTokens } = this.gateway.estimateHoldTokens(
+      body,
+      model.multiplier,
+      defaultMaxOutput,
+    );
+
+    const held = await this.billing.hold({
+      customerId: auth.customer.id,
+      vaultId: vault.id,
+      tier: model.tier,
+      requestId,
+      tokens: holdTokens,
+    });
+    if (!held) {
+      this.metrics.holdsCreated.inc({ outcome: "rejected" });
+      this.metrics.observeRequest("chat", model.upstreamModelId, "insufficient_balance", 0);
+      reply
+        .status(402)
+        .send({
+          error: {
+            message: `Saldo token vault ${model.tier} tidak cukup untuk request ini`,
+            type: "insufficient_balance",
+            code: "insufficient_balance",
+          },
+        });
+      return;
+    }
+    this.metrics.holdsCreated.inc({ outcome: "accepted" });
+
+    const startedAt = Date.now();
+    const stream = Boolean(body.stream);
+    try {
+      // Record creation must be inside the try: a failure here would otherwise
+      // leave the hold ACTIVE until TTL.
+      await this.prisma.usageRecord.create({
+        data: {
+          customerId: auth.customer.id,
+          apiKeyId: auth.apiKeyId,
+          model: model.upstreamModelId,
+          tier: model.tier,
+          vaultId: vault.id,
+          multiplier: model.multiplier,
+          requestId,
+          status: "PENDING",
+          streamed: stream,
+        },
+      });
+
+      if (stream) {
+        await this.streamResponse(reply, auth, model, body, requestId, startedAt);
+      } else {
+        await this.nonStreamResponse(reply, auth, model, body, requestId, startedAt);
+      }
+    } catch (error) {
+      await this.billing.release(requestId).catch(() => undefined);
+      await this.prisma.usageRecord.update({
+        where: { requestId },
+        data: { status: "FAILED", latencyMs: Date.now() - startedAt },
+      }).catch(() => undefined);
+      if (!reply.sent) {
+        reply.status(502).send({
+          error: {
+            message: (error as Error).message,
+            type: "upstream_error",
+          },
+        });
+      }
+    }
+  }
+
+  private async settle(
+    requestId: string,
+    modelTier: TokenTier,
+    multiplier: number,
+    usage: UsageCounts,
+    estimated: boolean,
+    latencyMs: number,
+  ): Promise<void> {
+    const computation = this.billing.computeBilling({
+      tier: modelTier,
+      multiplier,
+      promptTokens: usage.promptTokens,
+      completionTokens: usage.completionTokens,
+      cachedTokens: usage.cachedTokens,
+      estimated,
+    });
+
+    await this.billing.settle({ requestId, billedTokens: computation.billedTokens });
+    this.metrics.recordBilled(modelTier, estimated, computation.billedTokens);
+    await this.prisma.usageRecord.update({
+      where: { requestId },
+      data: {
+        promptTokens: computation.promptTokens,
+        completionTokens: computation.completionTokens,
+        cachedTokens: computation.cachedTokens,
+        billedTokens: BigInt(computation.billedTokens),
+        estimated,
+        status: "SETTLED",
+        settled: true,
+        latencyMs,
+      },
+    });
+  }
+
+  private async streamResponse(
+    reply: FastifyReply,
+    auth: { customer: { id: string }; mirrorKey: string },
+    model: { upstreamModelId: string; tier: TokenTier; multiplier: number },
+    body: ChatCompletionRequest,
+    requestId: string,
+    startedAt: number,
+  ): Promise<void> {
+    // Take over the raw socket: Fastify must not attempt to send its own reply.
+    reply.hijack();
+    const replyAny = reply.raw;
+    replyAny.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+      "x-pijarai-request-id": requestId,
+    });
+
+    let usage: UsageCounts | null = null;
+    let outputText = "";
+    const abortController = new AbortController();
+
+    try {
+      for await (const chunk of this.upstream.streamChat({
+        mirrorKey: auth.mirrorKey,
+        request: body,
+        signal: abortController.signal,
+      })) {
+        if (chunk.usage) usage = chunk.usage;
+        if (!chunk.done) {
+          outputText += extractDeltaText(chunk.data);
+          replyAny.write(`data: ${chunk.data}\n\n`);
+        } else {
+          replyAny.write("data: [DONE]\n\n");
+        }
+      }
+    } catch (error) {
+      abortController.abort();
+      // Partial stream: settle what was actually delivered.
+      if (outputText.length > 0) {
+        const fallback = this.gateway.estimateUsage(body, outputText);
+        await this.settle(requestId, model.tier, model.multiplier, fallback, true, Date.now() - startedAt);
+      } else {
+        await this.billing.release(requestId);
+        await this.prisma.usageRecord.update({
+          where: { requestId },
+          data: { status: "FAILED", latencyMs: Date.now() - startedAt },
+        });
+      }
+      replyAny.end();
+      return;
+    }
+
+    if (usage) {
+      await this.settle(requestId, model.tier, model.multiplier, usage, false, Date.now() - startedAt);
+    } else {
+      const fallback = this.gateway.estimateUsage(body, outputText);
+      await this.settle(requestId, model.tier, model.multiplier, fallback, true, Date.now() - startedAt);
+    }
+    this.metrics.observeRequest("chat", model.upstreamModelId, "success", (Date.now() - startedAt) / 1000);
+    replyAny.end();
+  }
+
+  private async nonStreamResponse(
+    reply: FastifyReply,
+    auth: { customer: { id: string }; mirrorKey: string },
+    model: { upstreamModelId: string; tier: TokenTier; multiplier: number },
+    body: ChatCompletionRequest,
+    requestId: string,
+    startedAt: number,
+  ): Promise<void> {
+    const { body: responseBody, usage } = await this.upstream.chat({
+      mirrorKey: auth.mirrorKey,
+      request: body,
+    });
+
+    const outputText = extractAssistantText(responseBody);
+    if (usage) {
+      await this.settle(requestId, model.tier, model.multiplier, usage, false, Date.now() - startedAt);
+    } else {
+      const fallback = this.gateway.estimateUsage(body, outputText);
+      await this.settle(requestId, model.tier, model.multiplier, fallback, true, Date.now() - startedAt);
+    }
+    this.metrics.observeRequest("chat", model.upstreamModelId, "success", (Date.now() - startedAt) / 1000);
+    reply.header("x-pijarai-request-id", requestId).send(responseBody);
+  }
+
+  // ── Additional LLM surfaces (all hold/settle the same way) ───
+
+  @Public()
+  @Post("embeddings")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 120, windowSeconds: 60, scope: "apiKey" })
+  async embeddings(
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+    @Body() body: Record<string, unknown>,
+  ): Promise<void> {
+    await this.proxyRequest(request, reply, body, "/v1/embeddings", "embeddings");
+  }
+
+  @Public()
+  @Post("responses")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 60, windowSeconds: 60, scope: "apiKey" })
+  async responses(
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+    @Body() body: Record<string, unknown>,
+  ): Promise<void> {
+    await this.proxyRequest(request, reply, body, "/v1/responses", "responses");
+  }
+
+  @Public()
+  @Post("messages")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 60, windowSeconds: 60, scope: "apiKey" })
+  async messages(
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+    @Body() body: Record<string, unknown>,
+  ): Promise<void> {
+    // Anthropic-compatible surface. 9Router serves it at origin `/v1/messages`.
+    await this.proxyRequest(request, reply, body, "/v1/messages", "messages");
+  }
+
+  /** Shared hold → proxy → settle flow for non-chat endpoints. */
+  private async proxyRequest(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    body: Record<string, unknown>,
+    upstreamPath: string,
+    label: string,
+  ): Promise<void> {
+    if (!body?.model) throw new BadRequestException("`model` is required");
+
+    const rawKey = this.extractBearer(request);
+    const auth = await this.gateway.authenticate(rawKey);
+    const model = await this.gateway.resolveModel(String(body.model));
+    const vault = await this.vaultFor(auth.customer.id, model.tier);
+    const requestId = `req_${randomUUID()}`;
+
+    const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
+    const { tokens: holdTokens } = this.gateway.estimateHoldTokens(
+      body as unknown as ChatCompletionRequest,
+      model.multiplier,
+      defaultMaxOutput,
+    );
+
+    const held = await this.billing.hold({
+      customerId: auth.customer.id,
+      vaultId: vault.id,
+      tier: model.tier,
+      requestId,
+      tokens: holdTokens,
+    });
+    if (!held) {
+      reply.status(402).send({
+        error: {
+          message: `Saldo token vault ${model.tier} tidak cukup untuk request ini`,
+          type: "insufficient_balance",
+          code: "insufficient_balance",
+        },
+      });
+      return;
+    }
+
+    const startedAt = Date.now();
+    try {
+      await this.prisma.usageRecord.create({
+        data: {
+          customerId: auth.customer.id,
+          apiKeyId: auth.apiKeyId,
+          model: model.upstreamModelId,
+          tier: model.tier,
+          vaultId: vault.id,
+          multiplier: model.multiplier,
+          requestId,
+          status: "PENDING",
+          streamed: Boolean(body.stream),
+        },
+      });
+
+      const { body: responseBody, usage } = await this.upstream.proxyJson({
+        path: upstreamPath,
+        mirrorKey: auth.mirrorKey,
+        body,
+      });
+      if (usage) {
+        await this.settle(requestId, model.tier, model.multiplier, usage, false, Date.now() - startedAt);
+      } else {
+        const fallback = this.gateway.estimateUsage(body as unknown as ChatCompletionRequest, "");
+        await this.settle(requestId, model.tier, model.multiplier, fallback, true, Date.now() - startedAt);
+      }
+      reply.header("x-pijarai-request-id", requestId).send(responseBody);
+    } catch (error) {
+      await this.billing.release(requestId).catch(() => undefined);
+      await this.prisma.usageRecord
+        .update({
+          where: { requestId },
+          data: { status: "FAILED", latencyMs: Date.now() - startedAt },
+        })
+        .catch(() => undefined);
+      if (!reply.sent) {
+        reply.status(502).send({
+          error: { message: (error as Error).message, type: `upstream_error:${label}` },
+        });
+      }
+    }
+  }
+}
+
+function extractDeltaText(data: string): string {
+  if (data === "[DONE]") return "";
+  try {
+    const parsed = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string } }> };
+    return parsed.choices?.[0]?.delta?.content ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function extractAssistantText(body: unknown): string {
+  try {
+    const parsed = body as { choices?: Array<{ message?: { content?: string } }> };
+    return parsed.choices?.[0]?.message?.content ?? "";
+  } catch {
+    return "";
+  }
+}

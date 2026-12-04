@@ -1,0 +1,297 @@
+"use client";
+
+/**
+ * Minimal browser API client for PijarAI Console. Stores the access token in
+ * localStorage (dev-friendly); production should prefer httpOnly cookies.
+ */
+const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:3001";
+const TOKEN_KEY = "pijarai_access_token";
+const REFRESH_KEY = "pijarai_refresh_token";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+function getRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(REFRESH_KEY);
+}
+
+export function setTokens(accessToken: string, refreshToken?: string): void {
+  window.localStorage.setItem(TOKEN_KEY, accessToken);
+  if (refreshToken) window.localStorage.setItem(REFRESH_KEY, refreshToken);
+}
+
+export function clearTokens(): void {
+  window.localStorage.removeItem(TOKEN_KEY);
+  window.localStorage.removeItem(REFRESH_KEY);
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** De-dupe concurrent refreshes so a burst of 401s triggers one refresh. */
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function refreshAccessToken(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const refreshToken = getRefreshToken();
+    if (!refreshToken) return false;
+    try {
+      const res = await fetch(`${BASE}/auth/refresh`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { accessToken: string; refreshToken: string };
+      setTokens(data.accessToken, data.refreshToken);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
+  const run = async (): Promise<Response> => {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...((init.headers as Record<string, string>) ?? {}),
+    };
+    if (auth) {
+      const token = getToken();
+      if (token) headers.authorization = `Bearer ${token}`;
+    }
+    return fetch(`${BASE}${path}`, { ...init, headers });
+  };
+
+  let res = await run();
+
+  // Access token expired: refresh once and retry (never on the refresh call).
+  if (res.status === 401 && auth && !path.startsWith("/auth/refresh")) {
+    if (await refreshAccessToken()) {
+      res = await run();
+    } else {
+      clearTokens();
+    }
+  }
+
+  const text = await res.text();
+  const payload = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    const message =
+      (payload && (payload.error?.message ?? payload.message)) || `Request failed (${res.status})`;
+    throw new ApiError(res.status, message);
+  }
+  return payload as T;
+}
+
+export const api = {
+  base: BASE,
+  login: (email: string, password: string) =>
+    request<{ accessToken: string; refreshToken: string; user: unknown }>(
+      "/auth/login",
+      { method: "POST", body: JSON.stringify({ email, password }) },
+      false,
+    ),
+  register: (email: string, name: string, password: string) =>
+    request("/auth/register", { method: "POST", body: JSON.stringify({ email, name, password }) }, false),
+  resendVerification: (email: string) =>
+    request<{ sent: boolean }>(
+      "/auth/resend-verification",
+      { method: "POST", body: JSON.stringify({ email }) },
+      false,
+    ),
+  me: () => request<{ id: string; email: string; name: string; role: string }>("/auth/me"),
+  wallet: () => request<{ balances: Array<{ tier: string; balanceTokens: number; activeHolds: number; availableTokens: number }> }>("/me/wallet"),
+  usageOverview: () => request<{ totals: unknown; byModel: unknown[]; byTier: unknown[] }>("/me/usage/overview"),
+  usage: (page = 1) => request<{ items: unknown[]; total: number }>(`/me/usage?page=${page}`),
+  packages: () => request<Array<{ id: string; label: string; tier: string; tokens: number; priceIdr: number }>>("/me/packages"),
+  deposits: () => request<Array<unknown>>("/me/deposits"),
+  createDeposit: (packageId: string) =>
+    request("/me/deposits", { method: "POST", body: JSON.stringify({ packageId }) }),
+  keys: () => request<Array<{ id: string; name: string; prefix: string; last4: string; status: string; createdAt: string }>>("/me/keys"),
+  createKey: (name: string) =>
+    request<{ id: string; key: string; last4: string }>("/me/keys", { method: "POST", body: JSON.stringify({ name }) }),
+  rotateKey: (id: string) => request<{ key: string }>(`/me/keys/${id}/rotate`, { method: "POST" }),
+  revokeKey: (id: string) => request(`/me/keys/${id}`, { method: "DELETE" }),
+  suspendKey: (id: string, suspended: boolean) =>
+    request(`/me/keys/${id}/suspend`, { method: "PUT", body: JSON.stringify({ suspended }) }),
+  models: () => request<Array<{ id: string; provider: string; displayName: string; tier: string }>>("/me/models"),
+  invoices: () =>
+    request<
+      Array<{
+        id: string;
+        number: string;
+        label: string;
+        tier: string;
+        tokens: number;
+        priceIdr: number;
+        status: string;
+        createdAt: string;
+        paidAt: string | null;
+      }>
+    >("/me/invoices"),
+  tickets: () =>
+    request<
+      Array<{
+        id: string;
+        subject: string;
+        status: string;
+        priority: string;
+        createdAt: string;
+        messageCount: number;
+      }>
+    >("/me/tickets"),
+  ticket: (id: string) =>
+    request<{
+      id: string;
+      subject: string;
+      status: string;
+      messages: Array<{ id: string; mine: boolean; body: string; createdAt: string }>;
+    }>(`/me/tickets/${id}`),
+  createTicket: (subject: string, message: string, priority = "NORMAL") =>
+    request<{ id: string }>("/me/tickets", {
+      method: "POST",
+      body: JSON.stringify({ subject, message, priority }),
+    }),
+  replyTicket: (id: string, message: string) =>
+    request(`/me/tickets/${id}/reply`, { method: "POST", body: JSON.stringify({ message }) }),
+
+  // ── Admin ────────────────────────────────────────────────
+  admin: {
+    overview: () =>
+      request<{
+        customers: { total: number; active: number };
+        revenue: { paidDeposits: number; grossIdr: number };
+        models: { enabled: number };
+        usage: { requests: number; billedTokens: number; promptTokens: number; completionTokens: number };
+      }>("/admin/overview"),
+    customers: (q = "", status = "", page = 1) =>
+      request<{
+        items: Array<{
+          id: string;
+          email: string;
+          name: string;
+          role: string;
+          status: string;
+          createdAt: string;
+          balances: Array<{ tier: string; balanceTokens: number }>;
+        }>;
+        total: number;
+      }>(`/admin/customers?q=${encodeURIComponent(q)}&status=${status}&page=${page}`),
+    customer: (id: string) =>
+      request<{
+        id: string;
+        email: string;
+        name: string;
+        status: string;
+        emailVerified: boolean;
+        balances: Array<{ tier: string; balanceTokens: number }>;
+        apiKeys: Array<{ id: string; prefix: string; last4: string; name: string; status: string }>;
+        hasMirrorKey: boolean;
+      }>(`/admin/customers/${id}`),
+    setCustomerStatus: (id: string, status: string) =>
+      request(`/admin/customers/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    deleteCustomer: (id: string) => request(`/admin/customers/${id}`, { method: "DELETE" }),
+    refund: (id: string, tier: string, tokens: number, reason: string) =>
+      request(`/admin/customers/${id}/refund`, {
+        method: "POST",
+        body: JSON.stringify({ tier, tokens, reason }),
+      }),
+    adjust: (id: string, tier: string, tokens: number, direction: "CREDIT" | "DEBIT", reason: string) =>
+      request(`/admin/finance/customers/${id}/adjust`, {
+        method: "POST",
+        body: JSON.stringify({ tier, tokens, direction, reason }),
+      }),
+    packages: () =>
+      request<Array<{ id: string; label: string; tier: string; tokens: number; priceIdr: number; active: boolean }>>(
+        "/admin/packages",
+      ),
+    createPackage: (body: { tier: string; tokens: number; priceIdr: number; label: string; sortOrder?: number }) =>
+      request("/admin/packages", { method: "POST", body: JSON.stringify(body) }),
+    updatePackage: (id: string, body: Record<string, unknown>) =>
+      request(`/admin/packages/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    models: () =>
+      request<
+        Array<{
+          id: string;
+          upstreamModelId: string;
+          provider: string;
+          displayName: string;
+          tier: string;
+          multiplier: number;
+          enabled: boolean;
+        }>
+      >("/admin/models"),
+    syncModels: () => request<{ synced: number }>("/admin/models/sync", { method: "POST" }),
+    updateModel: (id: string, body: Record<string, unknown>) =>
+      request(`/admin/models/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    providers: () =>
+      request<
+        Array<{ id: string; kind: string; tier: string | null; status: string; configured: boolean }>
+      >("/admin/providers"),
+    upsertProvider: (kind: string, secret: string, tier?: string) =>
+      request("/admin/providers", {
+        method: "POST",
+        body: JSON.stringify({ kind, secret, ...(tier ? { tier } : {}) }),
+      }),
+    registerProviders: () =>
+      request<{
+        results: Array<{ tier: string; nodeId: string; connectionId: string }>;
+        errors: Array<{ tier: string; error: string }>;
+      }>("/admin/providers/register", { method: "POST" }),
+    reconciliation: () =>
+      request<
+        Array<{ id: string; startedAt: string; finishedAt: string | null; status: string; diffCount: number }>
+      >("/admin/reconciliation"),
+    support: () =>
+      request<
+        Array<{
+          id: string;
+          subject: string;
+          status: string;
+          priority: string;
+          createdAt: string;
+          messages: Array<{ id: string; authorId: string; body: string; createdAt: string }>;
+        }>
+      >("/admin/support"),
+    supportDetail: (id: string) =>
+      request<{
+        id: string;
+        subject: string;
+        status: string;
+        customer: { id: string; email: string; name: string };
+        messages: Array<{ id: string; authorId: string; body: string; createdAt: string }>;
+      }>(`/admin/support/${id}`),
+    replySupport: (id: string, message: string) =>
+      request(`/admin/support/${id}/reply`, { method: "POST", body: JSON.stringify({ message }) }),
+    setTicketStatus: (id: string, status: string) =>
+      request(`/admin/support/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    audit: (page = 1) =>
+      request<{
+        items: Array<{
+          id: string;
+          actorType: string;
+          actorId: string | null;
+          action: string;
+          entity: string;
+          entityId: string | null;
+          createdAt: string;
+        }>;
+        total: number;
+      }>(`/admin/audit?page=${page}`),
+  },
+};

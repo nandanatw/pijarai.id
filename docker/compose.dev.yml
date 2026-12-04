@@ -1,0 +1,54 @@
+name: pijarai-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pijarai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pijarai}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pijarai"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # 9Router is internal-only. Never publish its port to the host in production.
+  nine-router:
+    image: ${NINEROUTER_IMAGE:-ghcr.io/decolua/9router:latest}
+    restart: unless-stopped
+    environment:
+      DATA_DIR: /data
+      PORT: "20128"
+      API_KEY_SECRET: ${NINEROUTER_API_KEY_SECRET:?set NINEROUTER_API_KEY_SECRET}
+      INITIAL_PASSWORD: ${NINEROUTER_INITIAL_PASSWORD:?set NINEROUTER_INITIAL_PASSWORD}
+      JWT_SECRET: ${NINEROUTER_JWT_SECRET:?set NINEROUTER_JWT_SECRET}
+      MACHINE_ID_SALT: ${NINEROUTER_MACHINE_ID_SALT:?set NINEROUTER_MACHINE_ID_SALT}
+    volumes:
+      - ninerouter-data:/data
+    expose:
+      - "20128"
+
+volumes:
+  pgdata:
+  redisdata:
+  ninerouter-data:

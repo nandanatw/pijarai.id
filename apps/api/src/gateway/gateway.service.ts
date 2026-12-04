@@ -1,0 +1,117 @@
+import { Injectable, UnauthorizedException } from "@nestjs/common";
+import {
+  CustomerStatus,
+  TokenTier,
+  type AuthUser,
+  type ChatCompletionRequest,
+  type UsageCounts,
+} from "@pijarai/types";
+import { ESTIMATION_BUFFER_TOKENS } from "@pijarai/upstream";
+import { PrismaService } from "../prisma";
+import { KeysService } from "../keys/keys.service";
+import { hashApiKey } from "../common/api-key.util";
+
+export interface AuthenticatedKey {
+  apiKeyId: string;
+  customer: AuthUser;
+  mirrorKey: string;
+}
+
+export interface ResolvedEntitlement {
+  upstreamModelId: string;
+  provider: string;
+  displayName: string;
+  tier: TokenTier;
+  multiplier: number;
+  maxOutput: number | null;
+}
+
+@Injectable()
+export class GatewayService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly keys: KeysService,
+  ) {}
+
+  /** Validate a raw customer key and load the owning customer + mirror key. */
+  async authenticate(rawKey: string): Promise<AuthenticatedKey> {
+    const keyHash = hashApiKey(rawKey);
+    const apiKey = await this.prisma.apiKey.findUnique({
+      where: { keyHash },
+      include: { customer: true },
+    });
+    if (!apiKey) throw new UnauthorizedException("Invalid API key");
+    if (apiKey.status === "REVOKED") throw new UnauthorizedException("API key revoked");
+    if (apiKey.status === "SUSPENDED") throw new UnauthorizedException("API key suspended");
+    if (apiKey.customer.status !== CustomerStatus.ACTIVE) {
+      throw new UnauthorizedException("Account suspended");
+    }
+
+    const mirrorKey = await this.keys.getMirrorKey(apiKey.customerId).catch(() => null);
+    if (!mirrorKey) throw new UnauthorizedException("Mirror upstream key not provisioned");
+
+    return {
+      apiKeyId: apiKey.id,
+      customer: {
+        id: apiKey.customer.id,
+        email: apiKey.customer.email,
+        name: apiKey.customer.name,
+        role: apiKey.customer.role as AuthUser["role"],
+        status: apiKey.customer.status as AuthUser["status"],
+      },
+      mirrorKey,
+    };
+  }
+
+  /** Resolve model entitlement (tier + multiplier + max output). */
+  async resolveModel(upstreamModelId: string): Promise<ResolvedEntitlement> {
+    const model = await this.prisma.model.findUnique({ where: { upstreamModelId } });
+    if (!model) throw new UnauthorizedException(`Model not available: ${upstreamModelId}`);
+    if (!model.enabled) throw new UnauthorizedException(`Model disabled: ${upstreamModelId}`);
+    return {
+      upstreamModelId: model.upstreamModelId,
+      provider: model.provider,
+      displayName: model.displayName,
+      tier: model.tier as TokenTier,
+      multiplier: Number(model.multiplier),
+      maxOutput: model.maxOutput,
+    };
+  }
+
+  /**
+   * Upper-bound token estimate for the HOLD.
+   * input  = ceil(JSON.stringify(body).length / 4)
+   * output = max_tokens ?? default
+   */
+  estimateHoldTokens(
+    request: ChatCompletionRequest,
+    multiplier: number,
+    defaultMaxOutput: number,
+  ): { tokens: number; inputEstimate: number; outputEstimate: number } {
+    // Include the same estimation buffer used by `estimateUsage`, so the hold is
+    // a true upper bound for the fallback settle path (otherwise settlement can
+    // exceed the reservation).
+    const inputEstimate = Math.ceil(JSON.stringify(request).length / 4) + ESTIMATION_BUFFER_TOKENS;
+    const outputEstimate =
+      request.max_tokens ?? request.max_completion_tokens ?? defaultMaxOutput;
+    const tokens = Math.ceil((inputEstimate + outputEstimate) * multiplier);
+    return { tokens, inputEstimate, outputEstimate };
+  }
+
+  /**
+   * Fallback usage estimator. Mirrors 9Router's conventions. The 2000-token
+   * buffer is applied only when PijarAI computes usage itself; the caller must
+   * mark the record `estimated=true` and reconciliation must expect the offset.
+   */
+  estimateUsage(request: ChatCompletionRequest, outputText: string): UsageCounts {
+    const promptTokens =
+      Math.ceil(JSON.stringify(request).length / 4) + ESTIMATION_BUFFER_TOKENS;
+    const completionTokens = Math.floor(outputText.length / 4);
+    return {
+      promptTokens,
+      completionTokens,
+      cachedTokens: 0,
+      totalTokens: promptTokens + completionTokens,
+    };
+  }
+}

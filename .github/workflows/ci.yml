@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          # Trust auth on the CI container: no credential needed. The throwaway
+          # CI database is recreated per run.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_USER: pijarai
+          POSTGRES_DB: pijarai
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pijarai"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://pijarai@localhost:5432/pijarai?schema=public
+      REDIS_URL: redis://localhost:6379
+      NODE_ENV: test
+      UPSTREAM_DRIVER: mock
+      ENCRYPTION_KEY: ci-encryption-key-32-bytes-long!!!!
+      JWT_ACCESS_SECRET: ci-access-secret
+      JWT_REFRESH_SECRET: ci-refresh-secret
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.3.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Prisma generate
+        run: pnpm --filter @pijarai/api prisma:generate
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: |
+          pnpm --filter @pijarai/api test
+          pnpm --filter @pijarai/nine-router test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Prisma migrate deploy (smoke)
+        run: pnpm --filter @pijarai/api prisma:deploy
+
+      - name: Seed (smoke)
+        env:
+          SEED_ADMIN_PASSWORD: ci-admin-password-123
+        run: pnpm --filter @pijarai/api prisma:seed

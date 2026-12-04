@@ -1,0 +1,24 @@
+FROM node:22-alpine AS base
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS deps
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY packages/types/package.json packages/types/
+COPY apps/console/package.json apps/console/
+RUN pnpm install --frozen-lockfile
+
+FROM deps AS build
+COPY tsconfig.base.json ./
+COPY packages/types packages/types
+COPY apps/console apps/console
+RUN pnpm --filter @pijarai/types build && pnpm --filter @pijarai/console build
+
+FROM base AS runtime
+ENV NODE_ENV=production
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages ./packages
+COPY --from=build /app/apps/console ./apps/console
+COPY --from=build /app/pnpm-workspace.yaml /app/package.json ./
+EXPOSE 3002
+CMD ["pnpm", "--filter", "@pijarai/console", "start"]

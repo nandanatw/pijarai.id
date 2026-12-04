@@ -1,0 +1,85 @@
+import { Controller, Get, Query } from "@nestjs/common";
+import { CustomerRole, CustomerStatus } from "@pijarai/types";
+import { PrismaService } from "../prisma";
+import { Roles } from "../auth/auth.guard";
+
+@Controller("admin")
+@Roles(CustomerRole.ADMIN)
+export class AdminOverviewController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get("overview")
+  async overview() {
+    const [customers, activeCustomers, depositsPaid, models] = await Promise.all([
+      this.prisma.customer.count(),
+      this.prisma.customer.count({ where: { status: CustomerStatus.ACTIVE } }),
+      this.prisma.deposit.aggregate({
+        where: { status: "PAID" },
+        _sum: { priceIdr: true },
+        _count: true,
+      }),
+      this.prisma.model.count({ where: { enabled: true } }),
+    ]);
+    // Bound the window so the dashboard does not aggregate the full history on
+    // every request.
+    const usageSince = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+    const usage = await this.prisma.usageRecord.aggregate({
+      where: { status: "SETTLED", createdAt: { gte: usageSince } },
+      _sum: { billedTokens: true, promptTokens: true, completionTokens: true },
+      _count: true,
+    });
+    return {
+      customers: { total: customers, active: activeCustomers },
+      revenue: {
+        paidDeposits: depositsPaid._count,
+        grossIdr: depositsPaid._sum.priceIdr ?? 0,
+      },
+      models: { enabled: models },
+      usage: {
+        requests: usage._count,
+        billedTokens: Number(usage._sum.billedTokens ?? 0n),
+        promptTokens: usage._sum.promptTokens ?? 0,
+        completionTokens: usage._sum.completionTokens ?? 0,
+      },
+    };
+  }
+
+  @Get("customers")
+  async customers(
+    @Query("q") q?: string,
+    @Query("status") status?: string,
+    @Query("page") page = "1",
+    @Query("pageSize") pageSize = "20",
+  ) {
+    const take = Math.min(Number(pageSize) || 20, 100);
+    const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
+    const where = {
+      ...(q ? { OR: [{ email: { contains: q, mode: "insensitive" as const } }, { name: { contains: q, mode: "insensitive" as const } }] } : {}),
+      ...(status ? { status: status as CustomerStatus } : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.customer.findMany({
+        where,
+        take,
+        skip,
+        orderBy: { createdAt: "desc" },
+        include: { vaults: true },
+      }),
+      this.prisma.customer.count({ where }),
+    ]);
+    return {
+      items: items.map((c) => ({
+        id: c.id,
+        email: c.email,
+        name: c.name,
+        role: c.role,
+        status: c.status,
+        createdAt: c.createdAt.toISOString(),
+        balances: c.vaults.map((v) => ({ tier: v.tier, balanceTokens: Number(v.balanceTokens) })),
+      })),
+      total,
+      page: Number(page),
+      pageSize: take,
+    };
+  }
+}

@@ -1,0 +1,13 @@
+export const JOBS_QUEUE = "pijarai-jobs";
+
+export enum JobName {
+  RECONCILE = "reconcile",
+  EXPIRE_HOLDS = "expire-holds",
+  BACKUP = "backup",
+}
+
+export interface JobPayloads {
+  [JobName.RECONCILE]: { periodStart?: string; periodEnd?: string; upstreamPeriod?: string };
+  [JobName.EXPIRE_HOLDS]: Record<string, never>;
+  [JobName.BACKUP]: Record<string, never>;
+}

@@ -1,0 +1,266 @@
+import { Injectable } from "@nestjs/common";
+import { TokenTier, type BillingComputation, type VaultBalance } from "@pijarai/types";
+import { PrismaService } from "../prisma";
+
+/**
+ * Token billing: two vaults (REGULAR/PREMIUM). Every balance mutation happens
+ * inside a transaction that takes a row lock (`SELECT ... FOR UPDATE`) on the
+ * vault, then appends an immutable TokenLedger row.
+ *
+ * Debit formula (provisional — pending WeizeRouter confirmation):
+ *   billedTokens = ceil((promptTokens + completionTokens) × multiplier)
+ */
+@Injectable()
+export class BillingService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Reserve `tokens` on a vault if `balance - activeHolds >= tokens`.
+   * Returns true when the hold was created, false when balance is insufficient.
+   */
+  async hold(params: {
+    customerId: string;
+    vaultId: string;
+    tier: TokenTier;
+    requestId: string;
+    tokens: number;
+    ttlSeconds?: number;
+  }): Promise<boolean> {
+    const ttl = params.ttlSeconds ?? 300;
+    const expiresAt = new Date(Date.now() + ttl * 1000);
+
+    return this.prisma.$transaction(async (tx) => {
+      // Serialize all hold activity on this vault. Locking the TokenVault row
+      // alone does not stop two concurrent inserts into BalanceHold (which do
+      // not touch that row), so a transaction-level advisory lock keyed on the
+      // vault guarantees the availability subquery sees every committed hold.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${params.vaultId}`}))`;
+      const rows = await tx.$queryRaw<
+        Array<{ id: string; balanceTokens: bigint; activeHolds: bigint }>
+      >`
+        SELECT v."id",
+               v."balanceTokens",
+               COALESCE((SELECT SUM(h."tokens") FROM "BalanceHold" h
+                         WHERE h."vaultId" = v."id" AND h."status" = 'ACTIVE'), 0) AS "activeHolds"
+        FROM "TokenVault" v
+        WHERE v."id" = ${params.vaultId}
+        FOR UPDATE
+      `;
+      const vault = rows[0];
+      if (!vault) throw new Error(`vault not found: ${params.vaultId}`);
+
+      const available = vault.balanceTokens - vault.activeHolds;
+      if (available < BigInt(params.tokens)) return false;
+
+      await tx.balanceHold.create({
+        data: {
+          customerId: params.customerId,
+          vaultId: params.vaultId,
+          tier: params.tier,
+          requestId: params.requestId,
+          tokens: BigInt(params.tokens),
+          status: "ACTIVE",
+          expiresAt,
+        },
+      });
+      return true;
+    });
+  }
+
+  /**
+   * Settle a held request: debit actual usage, release the hold.
+   * Idempotent — a second call for the same requestId is a no-op.
+   */
+  async settle(params: {
+    requestId: string;
+    billedTokens: number;
+  }): Promise<{ settled: boolean; balanceAfter: bigint }> {
+    return this.prisma.$transaction(async (tx) => {
+      const hold = await tx.balanceHold.findUnique({ where: { requestId: params.requestId } });
+      if (!hold) throw new Error(`hold not found for request ${params.requestId}`);
+
+      // Serialize with holds/settles on the same vault.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${hold.vaultId}`}))`;
+
+      // Idempotency: if this request already produced a USAGE_DEBIT ledger row,
+      // it was settled before — do not debit twice.
+      const alreadySettled = await tx.tokenLedger.findUnique({
+        where: { idempotencyKey: `usage:${params.requestId}` },
+      });
+      if (alreadySettled) {
+        return { settled: false, balanceAfter: alreadySettled.balanceAfter };
+      }
+
+      const rows = await tx.$queryRaw<Array<{ balanceTokens: bigint }>>`
+        SELECT "balanceTokens" FROM "TokenVault" WHERE "id" = ${hold.vaultId} FOR UPDATE
+      `;
+      const vault = rows[0];
+      if (!vault) throw new Error(`vault not found: ${hold.vaultId}`);
+
+      // Debit actual usage even if the hold already expired/rotated: the request
+      // consumed upstream tokens regardless. Clamp at zero so a settle whose
+      // estimate under-covered the hold cannot drive the balance negative.
+      const requested = BigInt(Math.max(params.billedTokens, 0));
+      const debit = requested > vault.balanceTokens ? vault.balanceTokens : requested;
+      const balanceAfter = vault.balanceTokens - debit;
+
+      await tx.tokenVault.update({
+        where: { id: hold.vaultId },
+        data: { balanceTokens: balanceAfter },
+      });
+
+      await tx.tokenLedger.create({
+        data: {
+          vaultId: hold.vaultId,
+          customerId: hold.customerId,
+          tier: hold.tier,
+          type: "USAGE_DEBIT",
+          tokens: -debit,
+          balanceAfter,
+          refType: "usage",
+          refId: params.requestId,
+          idempotencyKey: `usage:${params.requestId}`,
+          actorType: "SYSTEM",
+        },
+      });
+
+      if (hold.status === "ACTIVE") {
+        await tx.balanceHold.update({
+          where: { id: hold.id },
+          data: { status: "SETTLED", settledAt: new Date() },
+        });
+      }
+
+      return { settled: true, balanceAfter };
+    });
+  }
+
+  /** Release a hold without debiting (pre-token failure / aborted stream). */
+  async release(requestId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const hold = await tx.balanceHold.findUnique({ where: { requestId } });
+      if (!hold || hold.status !== "ACTIVE") return;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${hold.vaultId}`}))`;
+      await tx.balanceHold.update({
+        where: { id: hold.id },
+        data: { status: "RELEASED", settledAt: new Date() },
+      });
+      await tx.tokenLedger.create({
+        data: {
+          vaultId: hold.vaultId,
+          customerId: hold.customerId,
+          tier: hold.tier,
+          type: "HOLD_RELEASE",
+          tokens: 0n,
+          balanceAfter: (
+            await tx.tokenVault.findUnique({ where: { id: hold.vaultId } })
+          )?.balanceTokens ?? 0n,
+          refType: "hold",
+          refId: requestId,
+          idempotencyKey: `release:${requestId}`,
+          actorType: "SYSTEM",
+        },
+      });
+    });
+  }
+
+  /** Credit a vault (deposit / refund / manual adjustment). Idempotent by key. */
+  async credit(params: {
+    customerId: string;
+    vaultId: string;
+    tier: TokenTier;
+    tokens: number;
+    type: "DEPOSIT" | "REFUND" | "ADJUSTMENT";
+    idempotencyKey: string;
+    actorType: "ADMIN" | "SYSTEM" | "CUSTOMER";
+    adminId?: string;
+    reason?: string;
+    refType?: string;
+    refId?: string;
+  }): Promise<{ credited: boolean; balanceAfter: bigint }> {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.tokenLedger.findUnique({
+        where: { idempotencyKey: params.idempotencyKey },
+      });
+      if (existing) {
+        return { credited: false, balanceAfter: existing.balanceAfter };
+      }
+
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${params.vaultId}`}))`;
+      const rows = await tx.$queryRaw<Array<{ balanceTokens: bigint }>>`
+        SELECT "balanceTokens" FROM "TokenVault" WHERE "id" = ${params.vaultId} FOR UPDATE
+      `;
+      const vault = rows[0];
+      if (!vault) throw new Error(`vault not found: ${params.vaultId}`);
+
+      const balanceAfter = vault.balanceTokens + BigInt(params.tokens);
+      await tx.tokenVault.update({
+        where: { id: params.vaultId },
+        data: { balanceTokens: balanceAfter },
+      });
+      await tx.tokenLedger.create({
+        data: {
+          vaultId: params.vaultId,
+          customerId: params.customerId,
+          tier: params.tier,
+          type: params.type,
+          tokens: BigInt(params.tokens),
+          balanceAfter,
+          refType: params.refType,
+          refId: params.refId,
+          idempotencyKey: params.idempotencyKey,
+          actorType: params.actorType,
+          adminId: params.adminId,
+          reason: params.reason,
+        },
+      });
+      return { credited: true, balanceAfter };
+    });
+  }
+
+  /** Vault balances with active holds rolled in (single hold aggregation query). */
+  async getBalances(customerId: string): Promise<VaultBalance[]> {
+    const vaults = await this.prisma.tokenVault.findMany({
+      where: { customerId },
+      orderBy: { tier: "asc" },
+    });
+    if (vaults.length === 0) return [];
+
+    const holdGroups = await this.prisma.balanceHold.groupBy({
+      by: ["vaultId"],
+      where: { vaultId: { in: vaults.map((v) => v.id) }, status: "ACTIVE" },
+      _sum: { tokens: true },
+    });
+    const holdsByVault = new Map(
+      holdGroups.map((g) => [g.vaultId, Number(g._sum.tokens ?? 0n)]),
+    );
+
+    return vaults.map((vault) => {
+      const activeHolds = holdsByVault.get(vault.id) ?? 0;
+      return {
+        tier: vault.tier as TokenTier,
+        balanceTokens: Number(vault.balanceTokens),
+        activeHolds,
+        availableTokens: Number(vault.balanceTokens) - activeHolds,
+      };
+    });
+  }
+
+  /**
+   * Compute billed tokens. Kept as a pure function so property tests can assert
+   * `Σ ledger == balance` independently of the DB.
+   */
+  computeBilling(input: {
+    tier: TokenTier;
+    multiplier: number;
+    promptTokens: number;
+    completionTokens: number;
+    cachedTokens: number;
+    estimated: boolean;
+  }): BillingComputation {
+    const billedTokens = Math.ceil(
+      (input.promptTokens + input.completionTokens) * input.multiplier,
+    );
+    return { ...input, billedTokens };
+  }
+}

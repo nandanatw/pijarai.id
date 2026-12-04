@@ -1,0 +1,32 @@
+FROM node:22-alpine AS base
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS deps
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY packages/types/package.json packages/types/
+COPY packages/upstream/package.json packages/upstream/
+COPY packages/nine-router/package.json packages/nine-router/
+COPY apps/api/package.json apps/api/
+RUN pnpm install --frozen-lockfile
+
+FROM deps AS build
+COPY tsconfig.base.json ./
+COPY packages packages
+COPY apps/api apps/api
+RUN pnpm --filter @pijarai/api prisma:generate
+RUN pnpm --filter @pijarai/types build \
+ && pnpm --filter @pijarai/upstream build \
+ && pnpm --filter @pijarai/nine-router build \
+ && pnpm --filter @pijarai/api build
+
+FROM base AS runtime
+ENV NODE_ENV=production
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages ./packages
+COPY --from=build /app/apps/api ./apps/api
+COPY --from=build /app/pnpm-workspace.yaml /app/package.json ./
+# Install postgres client for pg_dump backups.
+RUN apk add --no-cache postgresql16-client
+EXPOSE 3001
+CMD ["node", "apps/api/dist/main.js"]

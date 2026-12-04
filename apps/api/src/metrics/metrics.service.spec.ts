@@ -1,0 +1,24 @@
+import { MetricsService } from "./metrics.service";
+
+describe("MetricsService", () => {
+  it("exposes gateway counters in Prometheus format", async () => {
+    const metrics = new MetricsService();
+    metrics.holdsCreated.inc({ outcome: "accepted" });
+    metrics.holdsCreated.inc({ outcome: "rejected" });
+    metrics.recordBilled("REGULAR", false, 123);
+    metrics.observeRequest("chat", "mimo-7b", "success", 0.42);
+
+    const text = await metrics.scrape();
+    expect(text).toContain("pijarai_holds_total");
+    expect(text).toContain("pijarai_billed_tokens_total");
+    expect(text).toContain("pijarai_gateway_requests_total");
+    expect(text).toContain('pijarai_gateway_requests_total{surface="chat",model="mimo-7b",outcome="success"} 1');
+    expect(metrics.contentType).toContain("text/plain");
+  });
+
+  it("includes default process metrics", async () => {
+    const metrics = new MetricsService();
+    const text = await metrics.scrape();
+    expect(text).toContain("process_cpu_seconds_total");
+  });
+});

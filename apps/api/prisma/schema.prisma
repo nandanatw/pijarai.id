@@ -1,0 +1,449 @@
+// PijarAI — Prisma schema. Token billing with two vaults (REGULAR/PREMIUM).
+// Every balance mutation is an append-only TokenLedger row inside a
+// SELECT ... FOR UPDATE transaction (see apps/api billing service).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Enums ────────────────────────────────────────────────────
+
+enum CustomerRole {
+  ADMIN
+  CUSTOMER
+}
+
+enum CustomerStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum TokenTier {
+  REGULAR
+  PREMIUM
+}
+
+enum ApiKeyStatus {
+  ACTIVE
+  REVOKED
+  SUSPENDED
+}
+
+enum LedgerEntryType {
+  DEPOSIT
+  USAGE_DEBIT
+  REFUND
+  ADJUSTMENT
+  HOLD_RELEASE
+}
+
+enum LedgerActorType {
+  ADMIN
+  SYSTEM
+  CUSTOMER
+}
+
+enum HoldStatus {
+  ACTIVE
+  RELEASED
+  SETTLED
+  EXPIRED
+}
+
+enum UsageStatus {
+  PENDING
+  SETTLED
+  FAILED
+}
+
+enum DepositStatus {
+  PENDING
+  PAID
+  EXPIRED
+  FAILED
+}
+
+enum PaymentProviderKind {
+  TRIPAY
+  DUITKU
+  MIDTRANS
+}
+
+enum ProviderConfigKind {
+  WEIZEROUTER_MASTER
+  NINEROUTER_ADMIN
+}
+
+enum SupportTicketStatus {
+  OPEN
+  PENDING
+  RESOLVED
+  CLOSED
+}
+
+enum SupportTicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ReconciliationStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum WebhookProcessStatus {
+  RECEIVED
+  PROCESSED
+  REJECTED
+  FAILED
+}
+
+// ── Identity ─────────────────────────────────────────────────
+
+model Customer {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  passwordHash String
+  name         String
+  role         CustomerRole   @default(CUSTOMER)
+  status       CustomerStatus @default(ACTIVE)
+  emailVerified Boolean       @default(false)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  vaults        TokenVault[]
+  ledger        TokenLedger[]
+  apiKeys       ApiKey[]
+  nineRouterKey NineRouterKey?
+  holds         BalanceHold[]
+  usageRecords  UsageRecord[]
+  deposits      Deposit[]
+  refreshTokens      RefreshToken[]
+  emailVerifications EmailVerification[]
+  tickets            SupportTicket[]
+
+  @@index([status])
+}
+
+// Email verification tokens (hashed; raw value only in the emailed link).
+model EmailVerification {
+  id         String    @id @default(cuid())
+  customerId String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@index([expiresAt])
+}
+
+model RefreshToken {
+  id         String    @id @default(cuid())
+  customerId String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+}
+
+// ── Billing: vaults + append-only ledger ─────────────────────
+
+model TokenVault {
+  id            String    @id @default(cuid())
+  customerId    String
+  tier          TokenTier
+  balanceTokens BigInt    @default(0)
+  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime  @default(now())
+
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  ledger   TokenLedger[]
+  holds    BalanceHold[]
+  usage    UsageRecord[]
+
+  @@unique([customerId, tier])
+}
+
+model TokenLedger {
+  id             String          @id @default(cuid())
+  vaultId        String
+  customerId     String
+  tier           TokenTier
+  type           LedgerEntryType
+  tokens         BigInt
+  balanceAfter   BigInt
+  refType        String?
+  refId          String?
+  idempotencyKey String?         @unique
+  actorType      LedgerActorType
+  adminId        String?
+  reason         String?
+  createdAt      DateTime        @default(now())
+
+  vault    TokenVault @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  customer Customer   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, tier, createdAt])
+  @@index([vaultId, createdAt])
+}
+
+model TokenPackage {
+  id        String    @id @default(cuid())
+  tier      TokenTier
+  tokens    BigInt
+  priceIdr  Int
+  label     String
+  active    Boolean   @default(true)
+  sortOrder Int       @default(0)
+  createdAt DateTime  @default(now())
+
+  deposits Deposit[]
+
+  @@index([active, tier, sortOrder])
+}
+
+model BalanceHold {
+  id         String     @id @default(cuid())
+  customerId String
+  vaultId    String
+  tier       TokenTier
+  requestId  String     @unique
+  tokens     BigInt
+  status     HoldStatus @default(ACTIVE)
+  createdAt  DateTime   @default(now())
+  expiresAt  DateTime
+  settledAt  DateTime?
+
+  customer Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  vault    TokenVault @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, status])
+  @@index([status, expiresAt])
+  @@index([vaultId, status])
+}
+
+// ── API keys (customer-facing, hashed) ───────────────────────
+
+model ApiKey {
+  id            String       @id @default(cuid())
+  customerId    String
+  prefix        String
+  keyHash       String       @unique
+  last4         String
+  name          String
+  status        ApiKeyStatus @default(ACTIVE)
+  rotatedFromId String?
+  createdAt     DateTime     @default(now())
+  revokedAt     DateTime?
+
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  usageRecords UsageRecord[]
+
+  @@index([customerId, status])
+  @@index([prefix])
+}
+
+// Mirror 9Router key — one per customer, encrypted at rest (AES-256-GCM).
+model NineRouterKey {
+  id             String   @id @default(cuid())
+  customerId     String   @unique
+  nrKeyId        String
+  nrKeyCiphertext String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+}
+
+// ── Models / entitlement ─────────────────────────────────────
+
+model Model {
+  id              String    @id @default(cuid())
+  upstreamModelId String    @unique
+  provider        String
+  displayName     String
+  tier            TokenTier
+  multiplier      Decimal   @db.Decimal(12, 4) @default(1)
+  contextWindow   Int?
+  maxOutput       Int?
+  enabled         Boolean   @default(true)
+  syncedAt        DateTime  @default(now())
+
+  @@index([enabled, tier])
+}
+
+// ── Usage ────────────────────────────────────────────────────
+
+model UsageRecord {
+  id               String      @id @default(cuid())
+  customerId       String
+  apiKeyId         String?
+  model            String
+  tier             TokenTier
+  vaultId          String?
+  promptTokens     Int         @default(0)
+  completionTokens Int         @default(0)
+  cachedTokens     Int         @default(0)
+  multiplier       Decimal     @db.Decimal(12, 4) @default(1)
+  billedTokens     BigInt      @default(0)
+  requestId        String      @unique
+  status           UsageStatus @default(PENDING)
+  estimated        Boolean     @default(false)
+  streamed         Boolean     @default(false)
+  latencyMs        Int         @default(0)
+  settled          Boolean     @default(false)
+  createdAt        DateTime    @default(now())
+
+  customer Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  apiKey   ApiKey?   @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  vault    TokenVault? @relation(fields: [vaultId], references: [id], onDelete: SetNull)
+
+  @@index([customerId, createdAt])
+  @@index([model, createdAt])
+  @@index([status])
+}
+
+// ── Payments / deposits ──────────────────────────────────────
+
+model Deposit {
+  id             String              @id @default(cuid())
+  customerId     String
+  packageId      String?
+  tier           TokenTier
+  provider       PaymentProviderKind
+  providerRef    String?
+  priceIdr       Int
+  tokens         BigInt
+  status         DepositStatus       @default(PENDING)
+  qrString       String?
+  expiresAt      DateTime?
+  paidAt         DateTime?
+  idempotencyKey String              @unique
+  createdAt      DateTime            @default(now())
+
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  package  TokenPackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+
+  @@index([customerId, status])
+  @@index([providerRef])
+}
+
+model PaymentWebhookEvent {
+  id             String               @id @default(cuid())
+  provider       PaymentProviderKind
+  eventId        String               @unique
+  payload        Json
+  signatureValid Boolean              @default(false)
+  status         WebhookProcessStatus @default(RECEIVED)
+  processedAt    DateTime?
+  createdAt      DateTime             @default(now())
+
+  @@index([provider, status])
+}
+
+// ── Audit ────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorType LedgerActorType
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String?
+  before    Json?
+  after     Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([actorId, createdAt])
+}
+
+// ── Support ──────────────────────────────────────────────────
+
+model SupportTicket {
+  id              String                @id @default(cuid())
+  customerId      String
+  subject         String
+  status          SupportTicketStatus   @default(OPEN)
+  priority        SupportTicketPriority @default(NORMAL)
+  assignedAdminId String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  customer Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  messages TicketMessage[]
+
+  @@index([status, priority])
+}
+
+model TicketMessage {
+  id        String   @id @default(cuid())
+  ticketId  String
+  authorId  String
+  body      String
+  createdAt DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+// ── Reconciliation ───────────────────────────────────────────
+
+model ReconciliationRun {
+  id          String               @id @default(cuid())
+  startedAt   DateTime             @default(now())
+  finishedAt  DateTime?
+  periodStart DateTime
+  periodEnd   DateTime
+  status      ReconciliationStatus @default(RUNNING)
+
+  diffs ReconciliationDiff[]
+}
+
+model ReconciliationDiff {
+  id             String   @id @default(cuid())
+  runId          String
+  customerId     String
+  tier           TokenTier
+  pijaraiTokens  BigInt
+  upstreamTokens BigInt
+  delta          BigInt
+  note           String?
+
+  run ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@index([customerId, tier])
+}
+
+// ── Provider config (encrypted secrets) ──────────────────────
+
+model ProviderConfig {
+  id              String             @id @default(cuid())
+  kind            ProviderConfigKind
+  tier            TokenTier?
+  valueCiphertext String
+  status          String             @default("unconfigured")
+  lastCheckedAt   DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@unique([kind, tier])
+}

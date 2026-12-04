@@ -1,0 +1,188 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from "@nestjs/common";
+import { IsIn, IsInt, IsString, Min } from "class-validator";
+import {
+  CustomerRole,
+  CustomerStatus,
+  TokenTier,
+  type AuthUser,
+} from "@pijarai/types";
+import { PrismaService } from "../prisma";
+import { BillingService } from "../billing/billing.service";
+import { CurrentUser, Roles } from "../auth/auth.guard";
+import { AuditService } from "./audit.service";
+
+class SetStatusDto {
+  @IsIn([CustomerStatus.ACTIVE, CustomerStatus.SUSPENDED])
+  status!: CustomerStatus;
+}
+
+class RefundDto {
+  @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
+  tier!: TokenTier;
+
+  @IsInt()
+  @Min(1)
+  tokens!: number;
+
+  @IsString()
+  reason!: string;
+}
+
+@Controller("admin/customers")
+@Roles(CustomerRole.ADMIN)
+export class AdminCustomersController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly billing: BillingService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get(":id")
+  async detail(@Param("id") id: string) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { id },
+      include: { vaults: true, apiKeys: true, nineRouterKey: true },
+    });
+    if (!customer) throw new NotFoundException("Customer not found");
+    return {
+      id: customer.id,
+      email: customer.email,
+      name: customer.name,
+      role: customer.role,
+      status: customer.status,
+      emailVerified: customer.emailVerified,
+      createdAt: customer.createdAt.toISOString(),
+      balances: customer.vaults.map((v) => ({ tier: v.tier, balanceTokens: Number(v.balanceTokens) })),
+      apiKeys: customer.apiKeys.map((k) => ({
+        id: k.id,
+        prefix: k.prefix,
+        last4: k.last4,
+        name: k.name,
+        status: k.status,
+      })),
+      hasMirrorKey: Boolean(customer.nineRouterKey),
+    };
+  }
+
+  @Patch(":id/status")
+  async setStatus(
+    @CurrentUser() admin: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: SetStatusDto,
+  ) {
+    const before = await this.prisma.customer.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException("Customer not found");
+    const updated = await this.prisma.customer.update({
+      where: { id },
+      data: { status: dto.status },
+    });
+    await this.audit.record({
+      actorType: "ADMIN",
+      actorId: admin.id,
+      action: "CUSTOMER_STATUS_CHANGE",
+      entity: "Customer",
+      entityId: id,
+      before: { status: before.status },
+      after: { status: updated.status },
+    });
+    return { ok: true, status: updated.status };
+  }
+
+  @Delete(":id")
+  async remove(@CurrentUser() admin: AuthUser, @Param("id") id: string) {
+    const customer = await this.prisma.customer.findUnique({ where: { id } });
+    if (!customer) throw new NotFoundException("Customer not found");
+    await this.prisma.customer.delete({ where: { id } });
+    await this.audit.record({
+      actorType: "ADMIN",
+      actorId: admin.id,
+      action: "CUSTOMER_DELETE",
+      entity: "Customer",
+      entityId: id,
+      before: { email: customer.email },
+    });
+    return { ok: true };
+  }
+
+  /** Refund = credit back to a vault (recorded as REFUND in the ledger). */
+  @Post(":id/refund")
+  async refund(
+    @CurrentUser() admin: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: RefundDto,
+  ) {
+    const vault = await this.prisma.tokenVault.findUnique({
+      where: { customerId_tier: { customerId: id, tier: dto.tier } },
+    });
+    if (!vault) throw new NotFoundException("Vault not found");
+    const result = await this.billing.credit({
+      customerId: id,
+      vaultId: vault.id,
+      tier: dto.tier,
+      tokens: dto.tokens,
+      type: "REFUND",
+      idempotencyKey: `refund:${id}:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+      actorType: "ADMIN",
+      adminId: admin.id,
+      reason: dto.reason,
+    });
+    await this.audit.record({
+      actorType: "ADMIN",
+      actorId: admin.id,
+      action: "FINANCE_REFUND",
+      entity: "TokenVault",
+      entityId: vault.id,
+      after: { tier: dto.tier, tokens: dto.tokens, reason: dto.reason },
+    });
+    return { ok: true, balanceAfter: Number(result.balanceAfter) };
+  }
+}
+
+@Controller("admin/audit")
+@Roles(CustomerRole.ADMIN)
+export class AdminAuditController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get()
+  async list(
+    @Query("entity") entity?: string,
+    @Query("actorId") actorId?: string,
+    @Query("page") page = "1",
+    @Query("pageSize") pageSize = "50",
+  ) {
+    const take = Math.min(Number(pageSize) || 50, 200);
+    const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
+    const where = {
+      ...(entity ? { entity } : {}),
+      ...(actorId ? { actorId } : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.auditLog.findMany({ where, take, skip, orderBy: { createdAt: "desc" } }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+    return {
+      items: items.map((a) => ({
+        id: a.id,
+        actorType: a.actorType,
+        actorId: a.actorId,
+        action: a.action,
+        entity: a.entity,
+        entityId: a.entityId,
+        createdAt: a.createdAt.toISOString(),
+      })),
+      total,
+      page: Number(page),
+      pageSize: take,
+    };
+  }
+}

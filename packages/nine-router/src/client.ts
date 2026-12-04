@@ -1,0 +1,386 @@
+import {
+  TokenTier,
+  type ChatCompletionRequest,
+  type CreateProviderConnectionInput,
+  type CreateProviderNodeInput,
+  type CreatedKey,
+  type CreateKeyInput,
+  type ProviderNode,
+  type RequestDetailFilter,
+  type UpstreamChunk,
+  type UpstreamHealth,
+  type UpstreamModel,
+  type UpstreamRequestDetail,
+  type UpstreamUsageSnapshot,
+  type UpdateKeyAccessInput,
+  type UsageCounts,
+} from "@pijarai/types";
+import type { UpstreamProvider } from "@pijarai/upstream";
+import { NineRouterAuth, type NineRouterAuthOptions } from "./auth";
+import { mapUsageSnapshot } from "./usage-mapper";
+
+export interface NineRouterClientOptions extends NineRouterAuthOptions {
+  /** Optional bearer used for the public `/v1` LLM path (mirror keys are passed per-request). */
+  defaultMirrorKey?: string;
+  timeoutMs?: number;
+}
+
+/**
+ * Typed HTTP client against a 9Router instance. All calls go through the
+ * official HTTP API — PijarAI never touches 9Router's SQLite database.
+ */
+export class NineRouterClient implements UpstreamProvider {
+  private readonly baseUrl: string;
+  private readonly auth: NineRouterAuth;
+  private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
+
+  constructor(options: NineRouterClientOptions) {
+    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.auth = new NineRouterAuth(options);
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? 120_000;
+  }
+
+  private async adminFetch(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
+    const headers = await this.auth.getAuthHeaders();
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      ...init,
+      headers: { "content-type": "application/json", ...headers, ...(init.headers ?? {}) },
+    });
+    if (response.status === 401 && retry && !this.auth.usesCliToken) {
+      this.auth.invalidate();
+      await this.auth.getSessionCookie(true);
+      return this.adminFetch(path, init, false);
+    }
+    return response;
+  }
+
+  private async json<T>(response: Response, label: string): Promise<T> {
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`9Router ${label} failed (${response.status}): ${text.slice(0, 300)}`);
+    }
+    return (await response.json()) as T;
+  }
+
+  // ── LLM proxy path ─────────────────────────────────────────
+
+  async *streamChat(options: {
+    mirrorKey: string;
+    request: ChatCompletionRequest;
+    signal?: AbortSignal;
+  }): AsyncIterable<UpstreamChunk> {
+    const body = { ...options.request, stream: true, stream_options: { include_usage: true } };
+    const response = await this.fetchImpl(`${this.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${options.mirrorKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: options.signal,
+    });
+
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => "");
+      throw new UpstreamError(response.status, text);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const data = trimmed.slice(5).trim();
+        if (data === "[DONE]") {
+          yield { data: "[DONE]", done: true };
+          continue;
+        }
+        const usage = extractUsage(data);
+        yield { data, usage, done: false };
+      }
+    }
+  }
+
+  async chat(options: {
+    mirrorKey: string;
+    request: ChatCompletionRequest;
+    signal?: AbortSignal;
+  }): Promise<{ body: unknown; usage: UsageCounts | null }> {
+    const response = await this.fetchImpl(`${this.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${options.mirrorKey}`,
+      },
+      body: JSON.stringify({ ...options.request, stream: false }),
+      signal: options.signal,
+    });
+    const body = await this.json<Record<string, unknown>>(response, "chat");
+    const usage = extractUsage(JSON.stringify(body));
+    return { body, usage };
+  }
+
+  async proxyJson(options: {
+    path: string;
+    mirrorKey: string;
+    body: unknown;
+    signal?: AbortSignal;
+  }): Promise<{ body: unknown; usage: UsageCounts | null }> {
+    const response = await this.fetchImpl(`${this.baseUrl}${options.path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${options.mirrorKey}`,
+      },
+      body: JSON.stringify(options.body ?? {}),
+      signal: options.signal,
+    });
+    const body = await this.json<Record<string, unknown>>(response, "proxyJson");
+    const usage = extractUsage(JSON.stringify(body));
+    return { body, usage };
+  }
+
+  async *proxyStream(options: {
+    path: string;
+    mirrorKey: string;
+    body: unknown;
+    signal?: AbortSignal;
+  }): AsyncIterable<UpstreamChunk> {
+    const response = await this.fetchImpl(`${this.baseUrl}${options.path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${options.mirrorKey}`,
+      },
+      body: JSON.stringify({ ...(options.body as Record<string, unknown>), stream: true }),
+      signal: options.signal,
+    });
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => "");
+      throw new UpstreamError(response.status, text);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const data = trimmed.slice(5).trim();
+        if (data === "[DONE]") {
+          yield { data: "[DONE]", done: true };
+          continue;
+        }
+        yield { data, usage: extractUsage(data), done: false };
+      }
+    }
+  }
+
+  // ── Catalog / usage ────────────────────────────────────────
+
+  async listModels(): Promise<UpstreamModel[]> {
+    const response = await this.adminFetch("/api/models");
+    const payload = await this.json<Record<string, unknown>>(response, "listModels");
+    const list = (payload.models ?? payload.data ?? payload) as unknown[];
+    if (!Array.isArray(list)) return [];
+    return list.map((item) => {
+      const record = item as Record<string, unknown>;
+      const id = String(record.id ?? record.model ?? "");
+      return {
+        id,
+        provider: String(record.provider ?? ""),
+        displayName: String(record.name ?? record.displayName ?? id),
+        tier: inferTier(record),
+        multiplier: typeof record.multiplier === "number" ? record.multiplier : 1,
+        contextWindow: typeof record.contextWindow === "number" ? record.contextWindow : null,
+        maxOutput: typeof record.maxOutput === "number" ? record.maxOutput : null,
+        enabled: record.disabled !== true,
+      };
+    });
+  }
+
+  async getUsageStats(period: string): Promise<UpstreamUsageSnapshot> {
+    const response = await this.adminFetch(`/api/usage/stats?period=${encodeURIComponent(period)}`);
+    const payload = await this.json<unknown>(response, "getUsageStats");
+    return mapUsageSnapshot(payload, period);
+  }
+
+  async getRequestDetails(filter: RequestDetailFilter): Promise<UpstreamRequestDetail[]> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filter)) {
+      if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+    }
+    const response = await this.adminFetch(`/api/usage/request-details?${params.toString()}`);
+    const payload = await this.json<Record<string, unknown>>(response, "getRequestDetails");
+    const list = (payload.requests ?? payload.data ?? payload) as unknown[];
+    if (!Array.isArray(list)) return [];
+    return list.map((item) => {
+      const record = item as Record<string, unknown>;
+      return {
+        requestId: String(record.requestId ?? record.id ?? ""),
+        provider: String(record.provider ?? ""),
+        model: String(record.model ?? record.rawModel ?? ""),
+        status: String(record.status ?? ""),
+        promptTokens: numberOrZero(record.promptTokens),
+        completionTokens: numberOrZero(record.completionTokens),
+        cachedTokens: numberOrZero(record.cachedTokens),
+        latencyMs: numberOrZero(record.latencyMs),
+        createdAt: String(record.createdAt ?? record.timestamp ?? ""),
+      };
+    });
+  }
+
+  async health(): Promise<UpstreamHealth> {
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}/api/health`);
+      return { ok: response.ok, detail: `status=${response.status}` };
+    } catch (error) {
+      return { ok: false, detail: (error as Error).message };
+    }
+  }
+
+  // ── Admin mirror-key lifecycle ─────────────────────────────
+
+  async createKey(input: CreateKeyInput): Promise<CreatedKey> {
+    const response = await this.adminFetch("/api/keys", {
+      method: "POST",
+      body: JSON.stringify({ name: input.name }),
+    });
+    const payload = await this.json<{ id: string; key: string; name: string }>(response, "createKey");
+    return { id: payload.id, key: payload.key, name: payload.name };
+  }
+
+  async updateKeyAccess(input: UpdateKeyAccessInput): Promise<void> {
+    const body: Record<string, unknown> = { access: input.access };
+    if (typeof input.isActive === "boolean") body.isActive = input.isActive;
+    const response = await this.adminFetch(`/api/keys/${encodeURIComponent(input.keyId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+    await this.json(response, "updateKeyAccess");
+  }
+
+  async deleteKey(keyId: string): Promise<void> {
+    const response = await this.adminFetch(`/api/keys/${encodeURIComponent(keyId)}`, {
+      method: "DELETE",
+    });
+    if (!response.ok) {
+      throw new Error(`9Router deleteKey failed (${response.status})`);
+    }
+  }
+
+  async listKeys(): Promise<Array<{ id: string; key: string; name: string; isActive: boolean }>> {
+    const response = await this.adminFetch("/api/keys");
+    const payload = await this.json<{ keys: unknown[] }>(response, "listKeys");
+    const keys = Array.isArray(payload.keys) ? payload.keys : [];
+    return keys.map((item) => {
+      const record = item as Record<string, unknown>;
+      return {
+        id: String(record.id ?? ""),
+        key: String(record.key ?? ""),
+        name: String(record.name ?? ""),
+        isActive: record.isActive !== false,
+      };
+    });
+  }
+
+  // ── Admin provider registration ────────────────────────────
+
+  async createProviderNode(input: CreateProviderNodeInput): Promise<ProviderNode> {
+    const response = await this.adminFetch("/api/provider-nodes", {
+      method: "POST",
+      body: JSON.stringify({
+        name: input.name,
+        prefix: input.prefix,
+        baseUrl: input.baseUrl,
+        type: input.type,
+        ...(input.apiType ? { apiType: input.apiType } : {}),
+      }),
+    });
+    const payload = await this.json<{ node: Record<string, unknown> }>(response, "createProviderNode");
+    const node = payload.node ?? {};
+    return {
+      id: String(node.id ?? ""),
+      name: String(node.name ?? input.name),
+      prefix: String(node.prefix ?? input.prefix),
+      baseUrl: String(node.baseUrl ?? input.baseUrl),
+      type: String(node.type ?? input.type),
+    };
+  }
+
+  async createProviderConnection(
+    input: CreateProviderConnectionInput,
+  ): Promise<{ id: string; name: string }> {
+    const response = await this.adminFetch("/api/providers", {
+      method: "POST",
+      body: JSON.stringify({
+        provider: input.providerNodeId,
+        name: input.name,
+        apiKey: input.apiKey,
+        priority: input.priority ?? 1,
+      }),
+    });
+    const payload = await this.json<{ connection: Record<string, unknown> }>(
+      response,
+      "createProviderConnection",
+    );
+    const connection = payload.connection ?? {};
+    return { id: String(connection.id ?? ""), name: String(connection.name ?? input.name) };
+  }
+}
+
+export class UpstreamError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly detail: string,
+  ) {
+    super(`upstream ${status}: ${detail.slice(0, 200)}`);
+    this.name = "UpstreamError";
+  }
+}
+
+function extractUsage(data: string): UsageCounts | null {
+  try {
+    const parsed = JSON.parse(data) as Record<string, unknown>;
+    const usage = parsed.usage as Record<string, unknown> | undefined;
+    if (!usage) return null;
+    const promptTokens = numberOrZero(usage.prompt_tokens);
+    const completionTokens = numberOrZero(usage.completion_tokens);
+    const details = usage.prompt_tokens_details as Record<string, unknown> | undefined;
+    const cachedTokens = numberOrZero(details?.cached_tokens);
+    return {
+      promptTokens,
+      completionTokens,
+      cachedTokens,
+      totalTokens: numberOrZero(usage.total_tokens) || promptTokens + completionTokens,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function inferTier(record: Record<string, unknown>): TokenTier {
+  const raw = String(record.tier ?? "").toUpperCase();
+  if (raw === TokenTier.PREMIUM) return TokenTier.PREMIUM;
+  const provider = String(record.provider ?? "").toLowerCase();
+  return provider.includes("premium") ? TokenTier.PREMIUM : TokenTier.REGULAR;
+}
+
+function numberOrZero(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}

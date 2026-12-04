@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # The api container exposes /metrics on the internal network. The worker runs
+  # as an application context (no HTTP listener), so it is not scraped here.
+  - job_name: pijarai-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:3001"]
