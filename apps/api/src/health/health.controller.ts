@@ -1,6 +1,7 @@
 import { Controller, Get } from "@nestjs/common";
 import { HealthCheck, HealthCheckService, type HealthIndicatorResult } from "@nestjs/terminus";
 import { PrismaService } from "../prisma";
+import { Public } from "../auth/auth.guard";
 
 @Controller("health")
 export class HealthController {
@@ -21,6 +22,7 @@ export class HealthController {
   }
 
   @Get("live")
+  @Public()
   liveness() {
     return { ok: true };
   }
