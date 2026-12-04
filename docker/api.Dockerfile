@@ -32,7 +32,7 @@ ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/api ./apps/api
-COPY --from=build /app/pnpm-workspace.yaml /app/package.json ./
+COPY --from=build /app/pnpm-workspace.yaml /app/package.json /app/tsconfig.base.json ./
 # Install postgres client for pg_dump backups.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-client \
