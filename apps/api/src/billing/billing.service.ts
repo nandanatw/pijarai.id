@@ -43,7 +43,7 @@ export class BillingService {
         SELECT v."id",
                v."balanceTokens",
                COALESCE((SELECT SUM(h."tokens") FROM "BalanceHold" h
-                         WHERE h."vaultId" = v."id" AND h."status" = 'ACTIVE'), 0) AS "activeHolds"
+                         WHERE h."vaultId" = v."id" AND h."status" = 'ACTIVE'), 0)::bigint AS "activeHolds"
         FROM "TokenVault" v
         WHERE v."id" = ${params.vaultId}
         FOR UPDATE
@@ -51,7 +51,8 @@ export class BillingService {
       const vault = rows[0];
       if (!vault) throw new Error(`vault not found: ${params.vaultId}`);
 
-      const available = vault.balanceTokens - vault.activeHolds;
+      // SUM returns numeric; ensure both operands are BigInt before mixing.
+      const available = vault.balanceTokens - BigInt(vault.activeHolds);
       if (available < BigInt(params.tokens)) return false;
 
       await tx.balanceHold.create({
