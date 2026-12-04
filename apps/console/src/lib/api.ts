@@ -207,6 +207,8 @@ export const api = {
       }>(`/admin/customers/${id}`),
     setCustomerStatus: (id: string, status: string) =>
       request(`/admin/customers/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    provisionMirrorKey: (id: string) =>
+      request<{ ok: boolean; nrKeyId: string }>(`/admin/customers/${id}/provision-key`, { method: "POST" }),
     deleteCustomer: (id: string) => request(`/admin/customers/${id}`, { method: "DELETE" }),
     refund: (id: string, tier: string, tokens: number, reason: string) =>
       request(`/admin/customers/${id}/refund`, {

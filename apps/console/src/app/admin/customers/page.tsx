@@ -90,6 +90,19 @@ export default function AdminCustomersPage() {
     }
   }
 
+  async function provisionKey() {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      await api.admin.provisionMirrorKey(detail.id);
+      await open(detail.id);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div>
       <div className="hero">
@@ -173,7 +186,17 @@ export default function AdminCustomersPage() {
             <p className="sub">
               {detail.email} · {detail.status} · {detail.emailVerified ? "email terverifikasi" : "email belum verifikasi"}
             </p>
-            <p className="sub">Mirror key: {detail.hasMirrorKey ? "ada" : "belum"}</p>
+            <p className="sub">
+              Mirror key: {detail.hasMirrorKey ? "ada" : "belum"}
+              {!detail.hasMirrorKey && (
+                <>
+                  {" "}
+                  <button className="linklike" onClick={provisionKey} disabled={busy}>
+                    Provision sekarang
+                  </button>
+                </>
+              )}
+            </p>
             <div className="grid" style={{ marginTop: 12 }}>
               {detail.balances.map((b) => (
                 <div className="card" key={b.tier}>

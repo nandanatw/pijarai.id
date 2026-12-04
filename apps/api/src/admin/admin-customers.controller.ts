@@ -18,6 +18,7 @@ import {
 } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 import { BillingService } from "../billing/billing.service";
+import { KeysService } from "../keys/keys.service";
 import { CurrentUser, Roles } from "../auth/auth.guard";
 import { AuditService } from "./audit.service";
 
@@ -44,8 +45,26 @@ export class AdminCustomersController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly billing: BillingService,
+    private readonly keys: KeysService,
     private readonly audit: AuditService,
   ) {}
+
+  /** (Re)provision the customer's upstream mirror key — needed before gateway use. */
+  @Post(":id/provision-key")
+  async provisionMirrorKey(@CurrentUser() admin: AuthUser, @Param("id") id: string) {
+    const customer = await this.prisma.customer.findUnique({ where: { id } });
+    if (!customer) throw new NotFoundException("Customer not found");
+    const result = await this.keys.ensureMirrorKey(id);
+    await this.audit.record({
+      actorType: "ADMIN",
+      actorId: admin.id,
+      action: "CUSTOMER_PROVISION_MIRROR_KEY",
+      entity: "NineRouterKey",
+      entityId: id,
+      after: { nrKeyId: result.nrKeyId },
+    });
+    return { ok: true, nrKeyId: result.nrKeyId };
+  }
 
   @Get(":id")
   async detail(@Param("id") id: string) {
