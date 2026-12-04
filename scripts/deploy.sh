@@ -34,6 +34,11 @@ echo "1/4  Build semua image aplikasi sebelum migrasi..."
 echo "2/4  Menyalakan dan menunggu database + Redis + 9Router..."
 "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 120 postgres redis nine-router
 
+# Named volume dibuat Docker sebagai root; 9Router berjalan sebagai node dan butuh
+# menulis state auth / katalognya. Tanpa ini login admin 9Router membalas 500.
+"${COMPOSE[@]}" run --rm --no-deps --user root --entrypoint sh nine-router \
+  -lc 'chown -R node:node /data'
+
 echo "3/4  Menjalankan migrasi..."
 "${COMPOSE[@]}" run --rm --no-deps -T api pnpm --filter @pijarai/api prisma:deploy
 if [[ "$SEED" == true ]]; then
