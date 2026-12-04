@@ -1,0 +1,15 @@
+# Shell scripts and Docker/Caddy config must use LF (breaks on Linux if CRLF).
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+Caddyfile text eol=lf
+Caddyfile.* text eol=lf
+*.prisma text eol=lf
+*.sql text eol=lf
+
+# Windows-only helpers may use CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
