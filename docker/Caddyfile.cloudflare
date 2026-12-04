@@ -1,0 +1,47 @@
+# PijarAI reverse proxy — Cloudflare PROXIED (orange cloud).
+#
+# Use this variant when the DNS records are proxied through Cloudflare. Caddy
+# serves a Cloudflare **Origin Certificate** instead of doing Let's Encrypt (LE
+# HTTP-01 through the proxy is flaky and rate-limited).
+#
+# 1. Cloudflare dashboard → SSL/TLS → Origin Server → Create Certificate
+#    (hostnames: pijarai.id, *.pijarai.id; validity 15y).
+# 2. Save the cert + key on the VPS as:
+#      docker/certs/origin.pem
+#      docker/certs/origin-key.pem
+#    and mount them (see compose.prod.yml, currently commented).
+# 3. Cloudflare → SSL/TLS → Overview → set mode to **Full (strict)**.
+# 4. Swap the Caddyfile mount in compose.prod.yml to this file.
+
+{
+	email admin@pijarai.id
+	# Do not attempt ACME; TLS is terminated with the Cloudflare origin cert.
+	auto_https off
+}
+
+(tls_origin) {
+	tls /etc/caddy/certs/origin.pem /etc/caddy/certs/origin-key.pem
+}
+
+api.pijarai.id {
+	import tls_origin
+	encode gzip
+	reverse_proxy api:3001
+}
+
+console.pijarai.id {
+	import tls_origin
+	encode gzip
+	reverse_proxy console:3002
+}
+
+docs.pijarai.id {
+	import tls_origin
+	encode gzip
+	reverse_proxy docs:3003
+}
+
+pijarai.id {
+	import tls_origin
+	redir https://console.pijarai.id{uri} permanent
+}

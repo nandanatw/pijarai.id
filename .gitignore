@@ -34,3 +34,6 @@ apps/api/prisma/migrations/dev.db*
 
 # Local data
 data/
+
+# TLS origin certificates (Cloudflare Origin Cert) — never commit private keys.
+docker/certs/

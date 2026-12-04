@@ -8,7 +8,11 @@ services:
       - "80:80"
       - "443:443"
     volumes:
+      # Use Caddyfile.cloudflare + the certs mount below when DNS is proxied
+      # through Cloudflare (orange cloud). See docs/DEPLOY-CLOUDFLARE.md.
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # - ./Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro
+      # - ./certs:/etc/caddy/certs:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
