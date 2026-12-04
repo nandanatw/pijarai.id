@@ -34,7 +34,9 @@ export class BillingService {
       // alone does not stop two concurrent inserts into BalanceHold (which do
       // not touch that row), so a transaction-level advisory lock keyed on the
       // vault guarantees the availability subquery sees every committed hold.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${params.vaultId}`}))`;
+      // `$executeRaw`: the lock function returns void, which `$queryRaw` cannot
+      // deserialize ("Failed to deserialize column of type 'void'").
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${params.vaultId}`}))`;
       const rows = await tx.$queryRaw<
         Array<{ id: string; balanceTokens: bigint; activeHolds: bigint }>
       >`
@@ -80,7 +82,7 @@ export class BillingService {
       if (!hold) throw new Error(`hold not found for request ${params.requestId}`);
 
       // Serialize with holds/settles on the same vault.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${hold.vaultId}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${hold.vaultId}`}))`;
 
       // Idempotency: if this request already produced a USAGE_DEBIT ledger row,
       // it was settled before — do not debit twice.
@@ -140,7 +142,7 @@ export class BillingService {
     await this.prisma.$transaction(async (tx) => {
       const hold = await tx.balanceHold.findUnique({ where: { requestId } });
       if (!hold || hold.status !== "ACTIVE") return;
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${hold.vaultId}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${hold.vaultId}`}))`;
       await tx.balanceHold.update({
         where: { id: hold.id },
         data: { status: "RELEASED", settledAt: new Date() },
@@ -186,7 +188,7 @@ export class BillingService {
         return { credited: false, balanceAfter: existing.balanceAfter };
       }
 
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${params.vaultId}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${params.vaultId}`}))`;
       const rows = await tx.$queryRaw<Array<{ balanceTokens: bigint }>>`
         SELECT "balanceTokens" FROM "TokenVault" WHERE "id" = ${params.vaultId} FOR UPDATE
       `;
