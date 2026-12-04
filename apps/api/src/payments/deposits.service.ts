@@ -113,18 +113,30 @@ export class DepositsService {
       throw new BadRequestException("Invalid webhook payload");
     }
 
+    // Dedupe on terminal events. A prior RECEIVED/FAILED attempt must not
+    // permanently block a later valid PAID callback (e.g. the first delivery
+    // arrived before the provider reported PAID), but a PROCESSED credit or a
+    // REJECTED amount-mismatch is final and must not be reprocessed.
     const existing = await this.prisma.paymentWebhookEvent.findUnique({
       where: { eventId: event.eventId },
     });
-    if (existing) return { processed: false, reason: "duplicate event" };
+    if (existing && (existing.status === "PROCESSED" || existing.status === "REJECTED")) {
+      return { processed: false, reason: "duplicate event" };
+    }
 
-    const webhookEvent = await this.prisma.paymentWebhookEvent.create({
-      data: {
+    const webhookEvent = await this.prisma.paymentWebhookEvent.upsert({
+      where: { eventId: event.eventId },
+      create: {
         provider: PaymentProviderKind.TRIPAY,
         eventId: event.eventId,
         payload: event.raw as object,
         signatureValid: true,
         status: "RECEIVED",
+      },
+      update: {
+        payload: event.raw as object,
+        status: "RECEIVED",
+        processedAt: null,
       },
     });
 

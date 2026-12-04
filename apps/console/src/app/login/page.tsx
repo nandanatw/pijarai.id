@@ -107,6 +107,11 @@ export default function LoginPage() {
             {mode === "login" ? "Daftar" : "Masuk"}
           </button>
         </p>
+        {mode === "login" && (
+          <p className="sub" style={{ marginTop: 4, textAlign: "center" }}>
+            <a href="/forgot-password">Lupa password?</a>
+          </p>
+        )}
       </form>
     </div>
   );

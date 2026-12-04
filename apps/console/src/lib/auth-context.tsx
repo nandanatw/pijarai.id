@@ -14,14 +14,14 @@ interface AuthState {
   user: User | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState>({
   user: null,
   loading: true,
   login: async () => undefined,
-  logout: () => undefined,
+  logout: async () => undefined,
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -46,7 +46,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(await api.me());
   }
 
-  function logout() {
+  async function logout() {
+    // Revoke server-side first so a stolen refresh token cannot outlive logout.
+    await api.logout().catch(() => undefined);
     clearTokens();
     setUser(null);
   }

@@ -32,7 +32,23 @@ export class TripayProvider implements PaymentProvider {
     return this.config.get<string>("tripay.privateKey") ?? "";
   }
 
+  private get merchantCode(): string {
+    return this.config.get<string>("tripay.merchantCode") ?? "";
+  }
+
+  private get callbackUrl(): string {
+    return this.config.get<string>("tripay.callbackUrl") ?? "";
+  }
+
   async createInvoice(input: CreateInvoiceInput): Promise<CreatedInvoice> {
+    if (!this.merchantCode) {
+      throw new Error("Tripay merchant code not configured (TRIPAY_MERCHANT_CODE)");
+    }
+    // Tripay requires an HMAC-SHA256 signature over
+    // merchant_code + merchant_ref + amount, keyed with the private key.
+    const signature = createHmac("sha256", this.privateKey)
+      .update(`${this.merchantCode}${input.merchantRef}${input.amountIdr}`)
+      .digest("hex");
     const response = await fetch(`${this.baseUrl}/transaction/create`, {
       method: "POST",
       headers: {
@@ -48,6 +64,11 @@ export class TripayProvider implements PaymentProvider {
         order_items: [
           { name: input.description, price: input.amountIdr, quantity: 1 },
         ],
+        // Without an explicit callback_url, Tripay will not POST payment
+        // status to us and deposits would never be credited.
+        callback_url: this.callbackUrl || undefined,
+        return_url: this.callbackUrl || undefined,
+        signature,
         expired_time: Math.floor(Date.now() / 1000) + (input.expirySeconds ?? 24 * 3600),
       }),
     });

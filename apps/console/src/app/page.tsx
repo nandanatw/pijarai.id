@@ -1,4 +1,5 @@
 export default function HomePage() {
+  const docsUrl = process.env.NEXT_PUBLIC_DOCS_URL ?? "https://docs.pijarai.id";
   return (
     <div className="hero">
       <h1>Satu API, Banyak Kemungkinan.</h1>
@@ -23,7 +24,7 @@ export default function HomePage() {
           <h3>Playground</h3>
           <p className="sub">Coba model secara streaming</p>
         </a>
-        <a className="card" href="http://localhost:3003" >
+        <a className="card" href={docsUrl}>
           <h3>Docs</h3>
           <p className="sub">Base URL, cURL, OpenAI SDK</p>
         </a>

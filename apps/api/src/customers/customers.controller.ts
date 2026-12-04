@@ -1,8 +1,9 @@
-import { Body, Controller, Post, HttpCode } from "@nestjs/common";
+import { Body, Controller, Post, HttpCode, UseGuards } from "@nestjs/common";
 import { IsEmail, IsString, MinLength } from "class-validator";
 import { CustomersService } from "./customers.service";
 import { EmailVerificationService } from "./email-verification.service";
 import { Public } from "../auth/auth.guard";
+import { RateLimit, RateLimitGuard } from "../common/rate-limit.guard";
 
 class RegisterDto {
   @IsEmail()
@@ -37,6 +38,8 @@ export class CustomersController {
 
   @Public()
   @Post("register")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 10, windowSeconds: 3600, scope: "ip" })
   @HttpCode(201)
   register(@Body() dto: RegisterDto) {
     return this.customers.register(dto);
@@ -44,6 +47,8 @@ export class CustomersController {
 
   @Public()
   @Post("verify-email")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 20, windowSeconds: 3600, scope: "ip" })
   @HttpCode(200)
   verify(@Body() dto: VerifyDto) {
     return this.emailVerification.verify(dto.token);
@@ -51,6 +56,8 @@ export class CustomersController {
 
   @Public()
   @Post("resend-verification")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 5, windowSeconds: 3600, scope: "ip" })
   @HttpCode(200)
   resend(@Body() dto: ResendDto) {
     return this.customers.resendVerification(dto.email);

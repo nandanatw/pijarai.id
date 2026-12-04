@@ -16,7 +16,7 @@ import { GatewayModule } from "./gateway/gateway.module";
 import { PaymentsModule } from "./payments/payments.module";
 import { SupportModule } from "./support/support.module";
 import { AdminModule } from "./admin/admin.module";
-import { SchedulerModule } from "./jobs/scheduler.module";
+import { QueueModule } from "./jobs/queue.module";
 
 @Module({
   imports: [
@@ -26,6 +26,7 @@ import { SchedulerModule } from "./jobs/scheduler.module";
     MetricsModule,
     PrismaModule,
     ScheduleModule.forRoot(),
+    QueueModule,
     HealthModule,
     UpstreamModule,
     AuthModule,
@@ -37,7 +38,6 @@ import { SchedulerModule } from "./jobs/scheduler.module";
     PaymentsModule,
     SupportModule,
     AdminModule,
-    SchedulerModule,
   ],
 })
 export class AppModule {}

@@ -117,6 +117,24 @@ export const api = {
       false,
     ),
   me: () => request<{ id: string; email: string; name: string; role: string }>("/auth/me"),
+  logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean }>(
+      "/auth/forgot-password",
+      { method: "POST", body: JSON.stringify({ email }) },
+      false,
+    ),
+  resetPassword: (token: string, password: string) =>
+    request<{ ok: boolean }>(
+      "/auth/reset-password",
+      { method: "POST", body: JSON.stringify({ token, password }) },
+      false,
+    ),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
   wallet: () => request<{ balances: Array<{ tier: string; balanceTokens: number; activeHolds: number; availableTokens: number }> }>("/me/wallet"),
   usageOverview: () => request<{ totals: unknown; byModel: unknown[]; byTier: unknown[] }>("/me/usage/overview"),
   usage: (page = 1) => request<{ items: unknown[]; total: number }>(`/me/usage?page=${page}`),

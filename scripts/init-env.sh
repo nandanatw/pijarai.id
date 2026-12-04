@@ -68,10 +68,13 @@ set_kv "NINEROUTER_INITIAL_PASSWORD" "$NR_PW"
 set_kv "NINEROUTER_ADMIN_PASSWORD"   "$NR_PW"
 set_kv "NINEROUTER_JWT_SECRET"      "$NR_JWT"
 set_kv "NINEROUTER_MACHINE_ID_SALT" "$NR_SALT"
+# Production must pin a specific tag/digest (compose refuses an unpinned/latest
+# image). Override NINEROUTER_IMAGE with a concrete version after generate.
 set_kv "NINEROUTER_IMAGE"           "ghcr.io/decolua/9router:latest"
 set_kv "GRAFANA_ADMIN_PASSWORD"     "$GRAFANA_PW"
 set_kv "SEED_ADMIN_PASSWORD"        "$SEED_PW"
-set_kv "EMAIL_REQUIRE_VERIFICATION" "false"
+# Production requires email verification (see GO-LIVE-RUNBOOK).
+set_kv "EMAIL_REQUIRE_VERIFICATION" "true"
 
 chmod 600 .env
 
@@ -88,4 +91,7 @@ echo "└───────────────────────�
 echo ""
 echo "Langkah berikutnya:"
 echo "  bash scripts/deploy.sh"
+echo ""
+echo "⚠️  PENTING: pin versi 9Router sebelum go-live. Ganti di .env:"
+echo "     NINEROUTER_IMAGE=ghcr.io/decolua/9router:<versi-tetap>"
 echo ""

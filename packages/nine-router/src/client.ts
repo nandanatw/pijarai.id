@@ -355,20 +355,31 @@ export class UpstreamError extends Error {
   }
 }
 
-function extractUsage(data: string): UsageCounts | null {
+export function extractUsage(data: string): UsageCounts | null {
   try {
     const parsed = JSON.parse(data) as Record<string, unknown>;
     const usage = parsed.usage as Record<string, unknown> | undefined;
     if (!usage) return null;
-    const promptTokens = numberOrZero(usage.prompt_tokens);
-    const completionTokens = numberOrZero(usage.completion_tokens);
+    // Anthropic-style and OpenAI Responses-style responses report
+    // input_tokens/output_tokens instead of prompt_tokens/completion_tokens.
+    // Without this mapping those surfaces bill zero.
+    const promptTokens =
+      numberOrZero(usage.prompt_tokens) || numberOrZero(usage.input_tokens);
+    const completionTokens =
+      numberOrZero(usage.completion_tokens) || numberOrZero(usage.output_tokens);
     const details = usage.prompt_tokens_details as Record<string, unknown> | undefined;
-    const cachedTokens = numberOrZero(details?.cached_tokens);
+    const cachedTokens =
+      numberOrZero(details?.cached_tokens) ||
+      numberOrZero((usage.input_tokens_details as Record<string, unknown> | undefined)?.cached_tokens);
+    const total =
+      numberOrZero(usage.total_tokens) ||
+      (numberOrZero(usage.input_tokens) + numberOrZero(usage.output_tokens)) ||
+      promptTokens + completionTokens;
     return {
       promptTokens,
       completionTokens,
       cachedTokens,
-      totalTokens: numberOrZero(usage.total_tokens) || promptTokens + completionTokens,
+      totalTokens: total || promptTokens + completionTokens,
     };
   } catch {
     return null;

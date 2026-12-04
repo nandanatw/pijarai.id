@@ -131,9 +131,25 @@ model Customer {
   deposits      Deposit[]
   refreshTokens      RefreshToken[]
   emailVerifications EmailVerification[]
+  passwordResets     PasswordReset[]
   tickets            SupportTicket[]
 
   @@index([status])
+}
+
+// Password reset tokens (hashed; raw value only in the emailed link).
+model PasswordReset {
+  id         String    @id @default(cuid())
+  customerId String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@index([expiresAt])
 }
 
 // Email verification tokens (hashed; raw value only in the emailed link).

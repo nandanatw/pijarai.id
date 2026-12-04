@@ -3,7 +3,6 @@ import { TokenTier } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 import { UPSTREAM_PROVIDER } from "../upstream/upstream.module";
 import type { UpstreamProvider } from "@pijarai/upstream";
-import { aggregateByApiKey } from "@pijarai/nine-router";
 
 /**
  * Daily reconciliation: compare PijarAI per-customer token debits against the
@@ -45,26 +44,54 @@ export class ReconciliationService {
     try {
       // Fetch upstream for the SAME window as the local aggregation.
       const snapshot = await this.upstream.getUsageStats(upstreamPeriod);
-      const upstreamByKey = aggregateByApiKey(snapshot);
 
       const customers = await this.prisma.customer.findMany({
         where: { nineRouterKey: { isNot: null } },
         include: { nineRouterKey: true },
       });
 
+      // Upstream `byApiKey` is keyed by apiKey|model|provider. Tier is NOT part
+      // of the upstream aggregate, so map each upstream model to its tier via the
+      // local Model table before attributing usage to a tier. Without this the
+      // same upstream total would be counted against both REGULAR and PREMIUM.
+      const models = await this.prisma.model.findMany({
+        select: { upstreamModelId: true, tier: true },
+      });
+      const tierByModel = new Map<string, TokenTier>(
+        models.map((m): [string, TokenTier] => [m.upstreamModelId, m.tier as TokenTier]),
+      );
+
+      // apiKey -> tier -> { promptTokens, completionTokens }
+      const upstreamByKeyTier = new Map<
+        string,
+        Map<TokenTier, { promptTokens: number; completionTokens: number }>
+      >();
+      for (const entry of snapshot.byApiKey) {
+        const tier = tierByModel.get(entry.rawModel);
+        if (!tier) continue;
+        const byTier =
+          upstreamByKeyTier.get(entry.apiKey) ??
+          new Map<TokenTier, { promptTokens: number; completionTokens: number }>();
+        const current = byTier.get(tier) ?? { promptTokens: 0, completionTokens: 0 };
+        current.promptTokens += entry.promptTokens;
+        current.completionTokens += entry.completionTokens;
+        byTier.set(tier, current);
+        upstreamByKeyTier.set(entry.apiKey, byTier);
+      }
+
       // Index upstream rows by mirror key id once. 9Router keys are
       // `sk-{machineId}-{keyId}-{crc8}`, so the raw apiKey segment contains the
       // 9Router keyId; map it back to the aggregate once, not per customer.
       const upstreamByMirrorId = new Map<
         string,
-        { promptTokens: number; completionTokens: number }
+        Map<TokenTier, { promptTokens: number; completionTokens: number }>
       >();
       for (const customer of customers) {
         const mirrorKeyId = customer.nineRouterKey?.nrKeyId;
         if (!mirrorKeyId) continue;
-        for (const [apiKey, stats] of upstreamByKey.entries()) {
+        for (const [apiKey, byTier] of upstreamByKeyTier.entries()) {
           if (apiKey.includes(mirrorKeyId)) {
-            upstreamByMirrorId.set(mirrorKeyId, stats);
+            upstreamByMirrorId.set(mirrorKeyId, byTier);
             break;
           }
         }
@@ -86,12 +113,13 @@ export class ReconciliationService {
       let diffs = 0;
       for (const customer of customers) {
         const mirrorKeyId = customer.nineRouterKey?.nrKeyId;
-        const upstreamUsage = mirrorKeyId ? upstreamByMirrorId.get(mirrorKeyId) : undefined;
+        const upstreamTiers = mirrorKeyId ? upstreamByMirrorId.get(mirrorKeyId) : undefined;
 
         for (const tier of [TokenTier.REGULAR, TokenTier.PREMIUM]) {
           const pijaraiTokens = localByCustomerTier.get(`${customer.id}:${tier}`) ?? 0;
-          const upstreamTokens = upstreamUsage
-            ? upstreamUsage.promptTokens + upstreamUsage.completionTokens
+          const tierUsage = upstreamTiers?.get(tier);
+          const upstreamTokens = tierUsage
+            ? tierUsage.promptTokens + tierUsage.completionTokens
             : 0;
           const delta = BigInt(pijaraiTokens - upstreamTokens);
 
@@ -105,7 +133,7 @@ export class ReconciliationService {
                 pijaraiTokens: BigInt(pijaraiTokens),
                 upstreamTokens: BigInt(upstreamTokens),
                 delta,
-                note: upstreamUsage ? "matched by mirror key id" : "no upstream rows found",
+                note: tierUsage ? "matched by mirror key id + model tier" : "no upstream rows for tier",
               },
             });
           }

@@ -48,6 +48,9 @@ export interface AppConfig {
     requireVerification: boolean;
     tokenTtlSeconds: number;
   };
+  passwordReset: {
+    tokenTtlSeconds: number;
+  };
   http: {
     /** Comma-separated allowed CORS origins. Empty = reflect request origin in dev. */
     corsOrigins: string[];
@@ -163,11 +166,22 @@ export function loadConfig(): AppConfig {
         (process.env.EMAIL_REQUIRE_VERIFICATION ?? (isProduction ? "true" : "false")) === "true",
       tokenTtlSeconds: num("EMAIL_VERIFICATION_TTL", 24 * 3600),
     },
+    passwordReset: {
+      tokenTtlSeconds: num("PASSWORD_RESET_TTL", 3600),
+    },
     http: {
-      corsOrigins: (process.env.CORS_ORIGINS ?? "")
-        .split(",")
-        .map((o) => o.trim())
-        .filter(Boolean),
+      corsOrigins: (() => {
+        const origins = (process.env.CORS_ORIGINS ?? "")
+          .split(",")
+          .map((o) => o.trim())
+          .filter(Boolean);
+        // Fail fast in production: an empty allow-list makes the API reflect any
+        // origin with credentials, which is a misconfiguration we must not ship.
+        if (isProduction && origins.length === 0) {
+          throw new Error("CORS_ORIGINS must be set in production (comma-separated origins).");
+        }
+        return origins;
+      })(),
       trustProxy: (process.env.TRUST_PROXY ?? "true") === "true",
     },
   };

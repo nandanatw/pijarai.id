@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import type { AuthUser } from "@pijarai/types";
+import { CustomerStatus, type AuthUser } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 import { generateRefreshToken, hashRefreshToken } from "../common/refresh-token.util";
 import { AuthService } from "./auth.service";
@@ -34,6 +34,10 @@ export class RefreshTokenService {
     }
     const customer = await this.prisma.customer.findUnique({ where: { id: record.customerId } });
     if (!customer) throw new UnauthorizedException("Invalid refresh token");
+    // A suspended account must not be able to keep minting access tokens.
+    if (customer.status !== CustomerStatus.ACTIVE) {
+      throw new UnauthorizedException("Account suspended");
+    }
 
     // Atomic conditional revoke: exactly one concurrent rotation can win, so a
     // replayed token cannot mint multiple successors.
@@ -55,5 +59,13 @@ export class RefreshTokenService {
     const accessToken = await this.auth.issueAccessToken(user);
     const newRefresh = await this.issue(customer.id);
     return { accessToken, refreshToken: newRefresh, user };
+  }
+
+  /** Revoke every active refresh token for a customer (server-side logout). */
+  async revokeAll(customerId: string): Promise<void> {
+    await this.prisma.refreshToken.updateMany({
+      where: { customerId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
   }
 }

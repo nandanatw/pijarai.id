@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { TokenTier, type BillingComputation, type VaultBalance } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 
@@ -142,8 +142,16 @@ export class BillingService {
   async release(requestId: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       const hold = await tx.balanceHold.findUnique({ where: { requestId } });
-      if (!hold || hold.status !== "ACTIVE") return;
+      if (!hold) return;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${hold.vaultId}`}))`;
+      // Re-check after the lock and use the unique ledger key as the guard, so
+      // two concurrent releases do not both execute (the second would hit the
+      // unique `release:{requestId}` constraint and throw).
+      const already = await tx.tokenLedger.findUnique({
+        where: { idempotencyKey: `release:${requestId}` },
+      });
+      if (already) return;
+      if (hold.status !== "ACTIVE") return;
       await tx.balanceHold.update({
         where: { id: hold.id },
         data: { status: "RELEASED", settledAt: new Date() },
@@ -182,6 +190,10 @@ export class BillingService {
     refId?: string;
   }): Promise<{ credited: boolean; balanceAfter: bigint }> {
     return this.prisma.$transaction(async (tx) => {
+      // Lock first, then check idempotency: two concurrent calls with the same
+      // key would otherwise both miss the check and race the unique insert.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${params.vaultId}`}))`;
+
       const existing = await tx.tokenLedger.findUnique({
         where: { idempotencyKey: params.idempotencyKey },
       });
@@ -189,14 +201,18 @@ export class BillingService {
         return { credited: false, balanceAfter: existing.balanceAfter };
       }
 
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${params.vaultId}`}))`;
       const rows = await tx.$queryRaw<Array<{ balanceTokens: bigint }>>`
         SELECT "balanceTokens" FROM "TokenVault" WHERE "id" = ${params.vaultId} FOR UPDATE
       `;
       const vault = rows[0];
       if (!vault) throw new Error(`vault not found: ${params.vaultId}`);
 
+      // Debits (negative adjustments) must not push the balance below zero;
+      // a negative balance would let a customer consume unbilled tokens.
       const balanceAfter = vault.balanceTokens + BigInt(params.tokens);
+      if (balanceAfter < 0n) {
+        throw new BadRequestException("Saldo tidak cukup untuk penyesuaian debit ini");
+      }
       await tx.tokenVault.update({
         where: { id: params.vaultId },
         data: { balanceTokens: balanceAfter },

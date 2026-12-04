@@ -382,6 +382,7 @@ export class GatewayController {
     }
 
     const startedAt = Date.now();
+    const stream = Boolean(body.stream);
     try {
       await this.prisma.usageRecord.create({
         data: {
@@ -393,19 +394,25 @@ export class GatewayController {
           multiplier: model.multiplier,
           requestId,
           status: "PENDING",
-          streamed: Boolean(body.stream),
+          streamed: stream,
         },
       });
+
+      if (stream) {
+        await this.proxyStreamResponse(reply, auth, model, body, upstreamPath, label, requestId, startedAt);
+        return;
+      }
 
       const { body: responseBody, usage } = await this.upstream.proxyJson({
         path: upstreamPath,
         mirrorKey: auth.mirrorKey,
         body,
       });
+      const outputText = extractAnyAssistantText(responseBody);
       if (usage) {
         await this.settle(requestId, model.tier, model.multiplier, usage, false, Date.now() - startedAt);
       } else {
-        const fallback = this.gateway.estimateUsage(body as unknown as ChatCompletionRequest, "");
+        const fallback = this.gateway.estimateUsage(body as unknown as ChatCompletionRequest, outputText);
         await this.settle(requestId, model.tier, model.multiplier, fallback, true, Date.now() - startedAt);
       }
       reply.header("x-pijarai-request-id", requestId).send(responseBody);
@@ -424,6 +431,71 @@ export class GatewayController {
       }
     }
   }
+
+  /** SSE passthrough for the non-chat surfaces (`/v1/responses`, `/v1/messages`). */
+  private async proxyStreamResponse(
+    reply: FastifyReply,
+    auth: { customer: { id: string }; mirrorKey: string },
+    model: { upstreamModelId: string; tier: TokenTier; multiplier: number },
+    body: Record<string, unknown>,
+    upstreamPath: string,
+    label: string,
+    requestId: string,
+    startedAt: number,
+  ): Promise<void> {
+    reply.hijack();
+    const replyAny = reply.raw;
+    replyAny.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+      "x-pijarai-request-id": requestId,
+    });
+
+    let usage: UsageCounts | null = null;
+    let outputText = "";
+    const abortController = new AbortController();
+
+    try {
+      for await (const chunk of this.upstream.proxyStream({
+        path: upstreamPath,
+        mirrorKey: auth.mirrorKey,
+        body,
+        signal: abortController.signal,
+      })) {
+        if (chunk.usage) usage = chunk.usage;
+        if (!chunk.done) {
+          outputText += extractAnyDeltaText(chunk.data);
+          replyAny.write(`data: ${chunk.data}\n\n`);
+        } else {
+          replyAny.write("data: [DONE]\n\n");
+        }
+      }
+    } catch (error) {
+      abortController.abort();
+      if (outputText.length > 0) {
+        const fallback = this.gateway.estimateUsage(body as unknown as ChatCompletionRequest, outputText);
+        await this.settle(requestId, model.tier, model.multiplier, fallback, true, Date.now() - startedAt);
+      } else {
+        await this.billing.release(requestId);
+        await this.prisma.usageRecord.update({
+          where: { requestId },
+          data: { status: "FAILED", latencyMs: Date.now() - startedAt },
+        });
+      }
+      replyAny.end();
+      return;
+    }
+
+    if (usage) {
+      await this.settle(requestId, model.tier, model.multiplier, usage, false, Date.now() - startedAt);
+    } else {
+      const fallback = this.gateway.estimateUsage(body as unknown as ChatCompletionRequest, outputText);
+      await this.settle(requestId, model.tier, model.multiplier, fallback, true, Date.now() - startedAt);
+    }
+    this.metrics.observeRequest(label, model.upstreamModelId, "success", (Date.now() - startedAt) / 1000);
+    replyAny.end();
+  }
 }
 
 function extractDeltaText(data: string): string {
@@ -440,6 +512,48 @@ function extractAssistantText(body: unknown): string {
   try {
     const parsed = body as { choices?: Array<{ message?: { content?: string } }> };
     return parsed.choices?.[0]?.message?.content ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Best-effort output text for the non-chat surfaces so a fallback estimate is
+ * not always zero: OpenAI chat, Responses API, and Anthropic messages shapes.
+ */
+function extractAnyAssistantText(body: unknown): string {
+  const chat = extractAssistantText(body);
+  if (chat) return chat;
+  try {
+    const parsed = body as {
+      output_text?: string;
+      output?: Array<{ content?: Array<{ text?: string }> }>;
+      content?: Array<{ text?: string }>;
+    };
+    if (typeof parsed.output_text === "string") return parsed.output_text;
+    const fromOutput = (parsed.output ?? [])
+      .flatMap((item) => item.content ?? [])
+      .map((part) => part.text ?? "")
+      .join("");
+    if (fromOutput) return fromOutput;
+    return (parsed.content ?? []).map((part) => part.text ?? "").join("");
+  } catch {
+    return "";
+  }
+}
+
+/** Best-effort delta text for streaming non-chat surfaces. */
+function extractAnyDeltaText(data: string): string {
+  if (data === "[DONE]") return "";
+  const chat = extractDeltaText(data);
+  if (chat) return chat;
+  try {
+    const parsed = JSON.parse(data) as {
+      delta?: { text?: string };
+      delta_text?: string;
+      text?: string;
+    };
+    return parsed.delta?.text ?? parsed.delta_text ?? parsed.text ?? "";
   } catch {
     return "";
   }
