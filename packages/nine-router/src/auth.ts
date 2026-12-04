@@ -26,6 +26,8 @@ export interface NineRouterAuthOptions {
   cliToken?: string;
   /** Admin password used for cookie login fallback. */
   adminPassword?: string;
+  /** Optional live password from encrypted application settings; overrides env auth. */
+  resolveAdminPassword?: () => Promise<string | undefined>;
   /** Optional fetch implementation (injectable for tests). */
   fetchImpl?: typeof fetch;
 }
@@ -45,12 +47,14 @@ const SESSION_REFRESH_SKEW_MS = 5 * 60 * 1000;
 
 export class NineRouterAuth {
   private readonly baseUrl: string;
-  private readonly cliToken?: string;
-  private readonly adminPassword?: string;
+  private cliToken?: string;
+  private adminPassword?: string;
+  private readonly options: NineRouterAuthOptions;
   private readonly fetchImpl: typeof fetch;
   private session: CachedSession | null = null;
 
   constructor(options: NineRouterAuthOptions) {
+    this.options = options;
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.cliToken = options.cliToken;
     this.adminPassword = options.adminPassword;
@@ -75,6 +79,7 @@ export class NineRouterAuth {
 
   /** Returns headers suitable for an authenticated admin request. */
   async getAuthHeaders(): Promise<AuthHeaders> {
+    await this.refreshCredentials();
     if (this.cliToken) {
       return { "x-9r-cli-token": this.cliToken };
     }
@@ -84,6 +89,7 @@ export class NineRouterAuth {
 
   /** Login via password and cache the resulting `auth_token` cookie. */
   async getSessionCookie(forceRefresh = false): Promise<string | null> {
+    await this.refreshCredentials();
     if (!forceRefresh && this.session && Date.now() < this.session.expiresAt - SESSION_REFRESH_SKEW_MS) {
       return this.session.cookie;
     }
@@ -92,21 +98,26 @@ export class NineRouterAuth {
         "9Router admin auth not configured: provide cliToken or adminPassword",
       );
     }
+    const password = this.adminPassword;
     const response = await this.fetchImpl(`${this.baseUrl}/api/auth/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ password: this.adminPassword }),
+      body: JSON.stringify({ password }),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new Error(`9Router login failed (${response.status}): ${text.slice(0, 200)}`);
+      throw new Error(`9Router login failed (${response.status})`);
     }
 
     const setCookie = response.headers.get("set-cookie") ?? "";
     const authCookie = extractCookie(setCookie, "auth_token");
     if (!authCookie) {
       throw new Error("9Router login succeeded but no auth_token cookie was returned");
+    }
+    await this.refreshCredentials();
+    if (password !== this.adminPassword || this.cliToken) {
+      return this.cliToken ? null : this.getSessionCookie();
     }
     this.session = { cookie: authCookie, expiresAt: Date.now() + SESSION_TTL_MS };
     return authCookie;
@@ -115,6 +126,17 @@ export class NineRouterAuth {
   /** Invalidate the cached session (call on a 401). */
   invalidate(): void {
     this.session = null;
+  }
+
+  private async refreshCredentials(): Promise<void> {
+    const savedPassword = await this.options.resolveAdminPassword?.();
+    const password = savedPassword ?? this.options.adminPassword;
+    const cliToken = savedPassword ? undefined : this.options.cliToken;
+    if (password !== this.adminPassword || cliToken !== this.cliToken) {
+      this.invalidate();
+      this.adminPassword = password;
+      this.cliToken = cliToken;
+    }
   }
 }
 

@@ -47,6 +47,7 @@ export class NineRouterClient implements UpstreamProvider {
     const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
       ...init,
       headers: { "content-type": "application/json", ...headers, ...(init.headers ?? {}) },
+      signal: init.signal ?? AbortSignal.timeout(15_000),
     });
     if (response.status === 401 && retry && !this.auth.usesCliToken) {
       this.auth.invalidate();

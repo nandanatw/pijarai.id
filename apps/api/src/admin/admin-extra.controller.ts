@@ -90,6 +90,10 @@ class ConnectProviderDto {
   @IsOptional()
   @IsString()
   secret?: string;
+
+  @IsOptional()
+  @IsString()
+  routerAdminPassword?: string;
 }
 
 class UpsertProviderDto {
@@ -123,7 +127,7 @@ export class AdminProvidersController {
 
   @Post("connect")
   async connect(@CurrentUser() admin: AuthUser, @Body() dto: ConnectProviderDto) {
-    const result = await this.registration.connect(dto.baseUrl, dto.secret);
+    const result = await this.registration.connect(dto.baseUrl, dto.secret, dto.routerAdminPassword);
     try {
       await this.audit.record({
         actorType: "ADMIN",

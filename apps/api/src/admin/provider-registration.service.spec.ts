@@ -1,5 +1,6 @@
 import { TokenTier } from "@pijarai/types";
 import { ProviderRegistrationService } from "./provider-registration.service";
+import { NineRouterAuth } from "@pijarai/nine-router";
 
 /**
  * Verifies the register flow: it must require a master key, create a provider
@@ -126,9 +127,13 @@ describe("ProviderRegistrationService", () => {
   });
 
   describe("single-key setup", () => {
+    afterEach(() => jest.restoreAllMocks());
     function setup(rows: Array<{ tier: TokenTier; valueCiphertext: string; baseUrl?: string; status?: string }> = []) {
       const providerConfig = {
         findMany: jest.fn(async () => rows),
+        findFirst: jest.fn(async (): Promise<{ id: string; valueCiphertext: string } | null> => null),
+        updateMany: jest.fn(async () => ({ count: 1 })),
+        create: jest.fn(async () => ({})),
         upsert: jest.fn(async () => ({})),
       };
       const prisma = {
@@ -184,6 +189,38 @@ describe("ProviderRegistrationService", () => {
       await expect(service.connect("https://upstream.example")).rejects.toThrow(/master API key/);
       expect(providerConfig.upsert).not.toHaveBeenCalled();
       expect(register).not.toHaveBeenCalled();
+    });
+
+    it("saves router admin credentials encrypted with the provider setup", async () => {
+      jest.spyOn(NineRouterAuth.prototype, "getSessionCookie").mockResolvedValue("auth_token=test");
+      const { service, providerConfig } = setup();
+      await service.connect("https://upstream.example", "sk-shared", "router-password");
+      expect(providerConfig.create).toHaveBeenCalledWith({ data: {
+        kind: "NINEROUTER_ADMIN", tier: null,
+        valueCiphertext: "enc(router-password)", status: "configured",
+      } });
+    });
+
+    it("updates existing router credentials and preserves them when omitted", async () => {
+      jest.spyOn(NineRouterAuth.prototype, "getSessionCookie").mockResolvedValue("auth_token=test");
+      const { service, providerConfig } = setup();
+      providerConfig.findFirst.mockResolvedValue({ id: "router", valueCiphertext: "enc(old)" });
+      await service.connect("https://upstream.example", "sk-shared", "new-password");
+      expect(providerConfig.updateMany).toHaveBeenCalledWith({
+        where: { kind: "NINEROUTER_ADMIN", tier: null },
+        data: { valueCiphertext: "enc(new-password)", status: "configured" },
+      });
+      providerConfig.updateMany.mockClear();
+      await service.connect("https://upstream.example", "sk-shared");
+      expect(providerConfig.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("does not overwrite working settings when router login fails", async () => {
+      jest.spyOn(NineRouterAuth.prototype, "getSessionCookie").mockRejectedValue(new Error("echo secret"));
+      const { service, prisma } = setup();
+      await expect(service.connect("https://upstream.example", "key", "bad-password"))
+        .rejects.toThrow("Konfigurasi belum diubah");
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it.each(["not-a-url", "ftp://example.com", "https://user:secret@example.com", "https://example.com?key=secret", "http://169.254.169.254"])(

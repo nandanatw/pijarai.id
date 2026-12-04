@@ -247,16 +247,17 @@ export const api = {
       request<{
         baseUrl: string;
         mixedBaseUrls: boolean;
+        routerAdminConfigured: boolean;
         configured: boolean;
         tiers: Array<{ tier: string; configured: boolean; status: string }>;
       }>("/admin/providers/settings"),
-    connectProvider: (baseUrl: string, secret?: string) =>
+    connectProvider: (baseUrl: string, secret?: string, routerAdminPassword?: string) =>
       request<{
         results: Array<{ tier: string; nodeId: string; connectionId: string }>;
         errors: Array<{ tier: string; error: string }>;
       }>("/admin/providers/connect", {
         method: "POST",
-        body: JSON.stringify({ baseUrl, ...(secret ? { secret } : {}) }),
+        body: JSON.stringify({ baseUrl, ...(secret ? { secret } : {}), ...(routerAdminPassword ? { routerAdminPassword } : {}) }),
       }),
     upsertProvider: (kind: string, secret: string, tier?: string) =>
       request("/admin/providers", {

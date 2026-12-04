@@ -7,6 +7,7 @@ export default function AdminProvidersPage() {
   const [settings, setSettings] = useState<Awaited<ReturnType<typeof api.admin.providerSettings>> | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [secret, setSecret] = useState("");
+  const [routerAdminPassword, setRouterAdminPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -29,8 +30,9 @@ export default function AdminProvidersPage() {
     setError("");
     setNotice("");
     try {
-      const result = await api.admin.connectProvider(baseUrl.trim(), secret.trim() || undefined);
+      const result = await api.admin.connectProvider(baseUrl.trim(), secret.trim() || undefined, routerAdminPassword || undefined);
       setSecret("");
+      setRouterAdminPassword("");
       if (result.errors.length) {
         setError(`Konfigurasi tersimpan, tetapi belum semua tier terdaftar. ${result.errors.map((item) => `${item.tier}: ${item.error}`).join(" ")}`);
       } else {
@@ -75,6 +77,16 @@ export default function AdminProvidersPage() {
             style={{ width: "100%" }} />
         </label>
         <p className="sub">Key baru digunakan untuk kedua tier dan disimpan terenkripsi. Key lama tidak ditampilkan. Kategori dan tarif tetap diatur per model.</p>
+        <details open={settings ? !settings.routerAdminConfigured : false} style={{ marginBottom: 16 }}>
+          <summary>Akses Admin 9Router {settings?.routerAdminConfigured ? "(tersimpan)" : "(perlu diisi)"}</summary>
+          <label style={{ display: "block", marginTop: 12 }}>
+            Password Admin 9Router
+            <input type="password" autoComplete="new-password" value={routerAdminPassword}
+              onChange={(e) => setRouterAdminPassword(e.target.value)} disabled={busy}
+              placeholder="Kosongkan untuk mempertahankan password tersimpan" style={{ width: "100%" }} />
+          </label>
+          <p className="sub">Password dashboard 9Router, bukan password login PijarAI atau master API key. Disimpan terenkripsi dan langsung digunakan tanpa restart.</p>
+        </details>
         <button type="submit" disabled={busy || !settings || !baseUrl.trim() || (!settings.configured && !secret.trim())}>
           {busy ? "Menghubungkan..." : "Simpan & Hubungkan"}
         </button>

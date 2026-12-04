@@ -4,6 +4,7 @@ import type { UpstreamProvider } from "@pijarai/upstream";
 import { PrismaService } from "../prisma";
 import { CryptoService } from "../common/crypto.service";
 import { UPSTREAM_PROVIDER } from "../upstream/upstream.module";
+import { NineRouterAuth } from "@pijarai/nine-router";
 
 export interface RegisteredProvider {
   tier: TokenTier;
@@ -65,6 +66,10 @@ export class ProviderRegistrationService {
     const configs = await this.prisma.providerConfig.findMany({
       where: { kind: ProviderConfigKind.WEIZEROUTER_MASTER },
     });
+    const routerConfig = await this.prisma.providerConfig.findFirst({
+      where: { kind: ProviderConfigKind.NINEROUTER_ADMIN, tier: null },
+      orderBy: { updatedAt: "desc" },
+    });
     const tiers = [TokenTier.REGULAR, TokenTier.PREMIUM].map((tier) => {
       const config = configs.find((c) => c.tier === tier);
       return { tier, configured: Boolean(config?.valueCiphertext), status: config?.status ?? "unconfigured" };
@@ -77,12 +82,23 @@ export class ProviderRegistrationService {
       mixedBaseUrls: urls.length > 1,
       configured: tiers.every((t) => t.configured),
       tiers,
+      routerAdminConfigured: Boolean(routerConfig?.valueCiphertext || process.env.NINEROUTER_ADMIN_PASSWORD || process.env.NINEROUTER_CLI_TOKEN),
     };
   }
 
-  async connect(baseUrl: string, secret?: string): Promise<RegistrationResult> {
+  async connect(baseUrl: string, secret?: string, routerAdminPassword?: string): Promise<RegistrationResult> {
     const normalizedUrl = this.normalizeBaseUrl(baseUrl);
     const key = secret?.trim();
+    if (routerAdminPassword) {
+      try {
+        await new NineRouterAuth({
+          baseUrl: process.env.NINEROUTER_BASE_URL ?? "http://localhost:20128",
+          adminPassword: routerAdminPassword,
+        }).getSessionCookie();
+      } catch {
+        throw new BadRequestException("Tidak dapat login ke 9Router. Periksa password admin 9Router dan koneksi server. Konfigurasi belum diubah.");
+      }
+    }
     // Save both tiers together; remote registration happens after the transaction.
     await this.prisma.$transaction(async (tx) => {
       const configs = await tx.providerConfig.findMany({
@@ -91,6 +107,16 @@ export class ProviderRegistrationService {
       const tiers = [TokenTier.REGULAR, TokenTier.PREMIUM];
       if (!key && tiers.some((tier) => !configs.find((c) => c.tier === tier)?.valueCiphertext)) {
         throw new BadRequestException("Masukkan master API key untuk mengonfigurasi kedua tier.");
+      }
+      if (routerAdminPassword) {
+        const where = { kind: ProviderConfigKind.NINEROUTER_ADMIN, tier: null };
+        const existing = await tx.providerConfig.findFirst({ where });
+        const data = { valueCiphertext: this.crypto.encrypt(routerAdminPassword), status: "configured" };
+        if (existing) {
+          await tx.providerConfig.updateMany({ where, data });
+        } else {
+          await tx.providerConfig.create({ data: { ...where, ...data } });
+        }
       }
       for (const tier of tiers) {
         const existing = configs.find((c) => c.tier === tier);
@@ -186,9 +212,15 @@ export class ProviderRegistrationService {
           }
         }
         results.push(await this.registerTier(tier));
-      } catch {
+      } catch (error) {
         // Upstream errors may echo submitted credentials; never return them.
-        errors.push({ tier, error: "Pendaftaran gagal. Periksa Base URL, master key, dan akses admin 9Router." });
+        const message = error instanceof Error ? error.message : "";
+        const detail = message.startsWith("9Router admin auth not configured:")
+          ? "Isi password admin 9Router pada panel ini."
+          : /^9Router login failed \((401|403)\)$/.test(message)
+            ? "Password admin 9Router ditolak. Gunakan password dashboard 9Router, bukan password PijarAI."
+            : "Pendaftaran gagal. Periksa Base URL, master key, dan akses admin 9Router.";
+        errors.push({ tier, error: detail });
       }
     }
     return { results, errors };
