@@ -1,29 +1,31 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fastify";
+import { Test } from "@nestjs/testing";
+import { DepositsService } from "./deposits.service";
+import { PaymentWebhookController } from "./payments.controller";
 
 /**
- * Verifies the raw-body capture pattern used in main.ts works with the installed
- * Fastify version: remove the default JSON parser, re-add one that stashes the
- * exact bytes, and confirm the handler sees the original string.
+ * Exercise Nest initialization as well as Fastify parsing so duplicate parser
+ * registration and changes to the webhook's original payload are caught.
  */
 describe("raw body capture", () => {
-  let app: FastifyInstance;
+  let app: NestFastifyApplication;
+  const handleWebhook = jest.fn(async (raw: string, signature: string) => ({
+    raw,
+    signature,
+    parsed: JSON.parse(raw),
+  }));
 
   beforeAll(async () => {
-    app = Fastify();
-    app.removeContentTypeParser("application/json");
-    app.addContentTypeParser("application/json", { parseAs: "string" }, (request, body, done) => {
-      (request as unknown as { rawBody?: string }).rawBody = body as string;
-      try {
-        done(null, JSON.parse(body as string));
-      } catch (error) {
-        done(error as Error, undefined);
-      }
-    });
-    app.post("/hook", async (request) => ({
-      raw: (request as unknown as { rawBody?: string }).rawBody,
-      parsed: request.body,
-    }));
-    await app.ready();
+    const moduleRef = await Test.createTestingModule({
+      controllers: [PaymentWebhookController],
+      providers: [{ provide: DepositsService, useValue: { handleWebhook } }],
+    }).compile();
+    app = moduleRef.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+      { rawBody: true },
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
   });
 
   afterAll(async () => {
@@ -31,16 +33,29 @@ describe("raw body capture", () => {
   });
 
   it("preserves the exact bytes and still parses JSON", async () => {
-    const payload = '{"event":"payment_status","amount":150000}';
+    const payload = '{ "event": "payment_status", "amount": 150000 }\n';
     const res = await app.inject({
       method: "POST",
-      url: "/hook",
-      headers: { "content-type": "application/json" },
+      url: "/webhooks/payment/tripay",
+      headers: { "content-type": "application/json", "x-callback-signature": "test-signature" },
       payload,
     });
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode).toBe(201);
     const body = res.json();
     expect(body.raw).toBe(payload);
     expect(body.parsed).toEqual({ event: "payment_status", amount: 150000 });
+    expect(handleWebhook).toHaveBeenCalledWith(payload, "test-signature");
+  });
+
+  it("rejects malformed JSON before invoking the webhook", async () => {
+    handleWebhook.mockClear();
+    const res = await app.inject({
+      method: "POST",
+      url: "/webhooks/payment/tripay",
+      headers: { "content-type": "application/json" },
+      payload: '{"event":',
+    });
+    expect(res.statusCode).toBe(400);
+    expect(handleWebhook).not.toHaveBeenCalled();
   });
 });

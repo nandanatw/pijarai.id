@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Headers, Post, Req } from "@nestjs/common";
+import type { RawBodyRequest } from "@nestjs/common";
 import type { FastifyRequest } from "fastify";
 import type { AuthUser } from "@pijarai/types";
 import { CurrentUser, Public } from "../auth/auth.guard";
@@ -31,14 +32,12 @@ export class PaymentWebhookController {
   @Public()
   @Post("tripay")
   async tripay(
-    @Req() request: FastifyRequest,
+    @Req() request: RawBodyRequest<FastifyRequest>,
     @Headers("x-callback-signature") signature: string,
   ) {
-    // `rawBody` is captured by the JSON content-type parser (see main.ts) and is
-    // the exact bytes the provider signed. Fall back to a re-serialization only
-    // if it is somehow absent.
+    // Nest captures the original payload as a Buffer for signature verification.
     const rawBody =
-      (request as unknown as { rawBody?: string }).rawBody ??
+      request.rawBody?.toString("utf8") ??
       (typeof request.body === "string" ? request.body : JSON.stringify(request.body ?? {}));
     return this.depositsService.handleWebhook(rawBody, signature ?? "");
   }

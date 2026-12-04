@@ -21,12 +21,12 @@ async function bootstrap(): Promise<void> {
   const adapter = new FastifyAdapter({ bodyLimit: 10 * 1024 * 1024, trustProxy });
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, adapter, {
     bufferLogs: true,
+    // Let Nest register its parser and retain the original webhook payload.
+    rawBody: true,
   });
 
   const config = app.get(ConfigService);
   const http = config.get<HttpConfig>("http") ?? { corsOrigins: [], trustProxy: true };
-
-  const fastify = app.getHttpAdapter().getInstance();
 
   // Security headers. CSP is disabled here because this is a JSON API; the
   // console/docs (Next.js) set their own headers.
@@ -38,22 +38,6 @@ async function bootstrap(): Promise<void> {
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
-
-  // Preserve the raw JSON body so HMAC webhook signatures are verified over the
-  // exact bytes the provider signed, not a re-serialized object.
-  fastify.removeContentTypeParser("application/json");
-  fastify.addContentTypeParser(
-    "application/json",
-    { parseAs: "string" },
-    (request, body, done) => {
-      (request as unknown as { rawBody?: string }).rawBody = body as string;
-      try {
-        done(null, JSON.parse(body as string));
-      } catch (error) {
-        done(error as Error, undefined);
-      }
-    },
-  );
 
   app.useGlobalPipes(
     new ValidationPipe({
