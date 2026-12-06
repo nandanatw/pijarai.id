@@ -64,6 +64,15 @@ pnpm test          # unit tests
 pnpm build         # turbo build
 ```
 
+Console UI system (this phase): **dark-only**, Tailwind CSS v4 + shadcn/ui. Design
+tokens live in `apps/console/src/app/globals.css` (`@theme`/`:root`); components live
+in `apps/console/src/components/ui`. All user-facing text goes through `t()` from
+`@/lib/i18n` (locale ID-only for now). The shared shell (`AppShell`) adds a sidebar,
+topbar, and a ⌘K command palette. Run `pnpm --filter @pijarai/console build` after
+any console change.
+
+Agent guidance and the reviewed skill set live in `AGENTS.md` and `.kilo/skills/`.
+
 CI runs the same pipeline on push/PR (`.github/workflows/ci.yml`) with
 PostgreSQL + Redis services, including a migrate + seed smoke test.
 

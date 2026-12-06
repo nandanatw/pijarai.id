@@ -2,6 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { t } from "@/lib/i18n";
+import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface AuditRow {
   id: string;
@@ -32,59 +44,64 @@ export default function AdminAuditPage() {
   const pageCount = Math.max(Math.ceil(total / 50), 1);
 
   return (
-    <div>
-      <div className="hero">
-        <h1>Audit Log</h1>
-        <p>Jejak perubahan saldo, konfigurasi provider, dan status customer.</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
-      <div className="card">
-        <table>
-          <thead>
-            <tr>
-              <th>Waktu</th>
-              <th>Aktor</th>
-              <th>Aksi</th>
-              <th>Entity</th>
-              <th>Entity ID</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="sub">
-                  Belum ada audit.
-                </td>
-              </tr>
-            ) : (
-              rows.map((r) => (
-                <tr key={r.id}>
-                  <td>{new Date(r.createdAt).toLocaleString("id-ID")}</td>
-                  <td>
-                    {r.actorType}
-                    {r.actorId ? `:${r.actorId.slice(-6)}` : ""}
-                  </td>
-                  <td>
-                    <code>{r.action}</code>
-                  </td>
-                  <td>{r.entity}</td>
-                  <td>{r.entityId ? r.entityId.slice(-8) : "—"}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-        <div style={{ display: "flex", gap: 8, marginTop: 12, alignItems: "center" }}>
-          <button className="linklike" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            ← Sebelumnya
-          </button>
-          <span className="sub">
-            Halaman {page} / {pageCount}
-          </span>
-          <button className="linklike" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)}>
-            Berikutnya →
-          </button>
-        </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("adminAudit.title")} subtitle={t("adminAudit.subtitle")} />
+      {error && <ErrorNote message={error} />}
+
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("adminAudit.col.time")}</TableHead>
+                <TableHead>{t("adminAudit.col.actor")}</TableHead>
+                <TableHead>{t("adminAudit.col.action")}</TableHead>
+                <TableHead>{t("adminAudit.col.entity")}</TableHead>
+                <TableHead>{t("adminAudit.col.entityId")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5}>
+                    <EmptyState title={t("adminAudit.empty")} />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                rows.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                      {new Date(r.createdAt).toLocaleString("id-ID")}
+                    </TableCell>
+                    <TableCell>
+                      {r.actorType}
+                      {r.actorId ? `:${r.actorId.slice(-6)}` : ""}
+                    </TableCell>
+                    <TableCell>
+                      <code className="text-xs">{r.action}</code>
+                    </TableCell>
+                    <TableCell>{r.entity}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {r.entityId ? r.entityId.slice(-8) : t("common.none")}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      <div className="flex items-center gap-3">
+        <Button variant="ghost" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+          {t("common.prev")}
+        </Button>
+        <span className="text-sm text-muted-foreground">
+          {t("common.pageOf", { page, total: pageCount })}
+        </span>
+        <Button variant="ghost" size="sm" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)}>
+          {t("common.next")}
+        </Button>
       </div>
     </div>
   );

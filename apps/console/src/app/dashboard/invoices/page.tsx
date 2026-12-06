@@ -2,7 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { RequireAuth } from "@/components/require-auth";
+import { t } from "@/lib/i18n";
+import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface InvoiceRow {
   id: string;
@@ -28,52 +39,54 @@ export default function InvoicesPage() {
   }, []);
 
   return (
-    <RequireAuth>
-      <div className="hero">
-        <h1>Invoices</h1>
-        <p>Riwayat tagihan top-up token Anda.</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
-      <div className="card">
-        <table>
-          <thead>
-            <tr>
-              <th>Nomor</th>
-              <th>Paket</th>
-              <th>Tier</th>
-              <th>Token</th>
-              <th>Jumlah</th>
-              <th>Status</th>
-              <th>Tanggal</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="sub">
-                  Belum ada invoice.
-                </td>
-              </tr>
-            ) : (
-              rows.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <code>{r.number}</code>
-                  </td>
-                  <td>{r.label}</td>
-                  <td>{r.tier}</td>
-                  <td>{r.tokens.toLocaleString("id-ID")}</td>
-                  <td>Rp{r.priceIdr.toLocaleString("id-ID")}</td>
-                  <td>
-                    <span className={`badge ${r.status === "PAID" ? "ok" : "warn"}`}>{r.status}</span>
-                  </td>
-                  <td>{new Date(r.createdAt).toLocaleDateString("id-ID")}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-    </RequireAuth>
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("invoices.title")} subtitle={t("invoices.subtitle")} />
+      {error && <ErrorNote message={error} />}
+
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("invoices.col.number")}</TableHead>
+                <TableHead>{t("invoices.col.package")}</TableHead>
+                <TableHead>{t("invoices.col.tier")}</TableHead>
+                <TableHead>{t("invoices.col.tokens")}</TableHead>
+                <TableHead>{t("invoices.col.amount")}</TableHead>
+                <TableHead>{t("invoices.col.status")}</TableHead>
+                <TableHead>{t("invoices.col.date")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7}>
+                    <EmptyState title={t("invoices.empty")} />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                rows.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>
+                      <code className="text-xs">{r.number}</code>
+                    </TableCell>
+                    <TableCell>{r.label}</TableCell>
+                    <TableCell>{r.tier}</TableCell>
+                    <TableCell className="tabular-nums">{r.tokens.toLocaleString("id-ID")}</TableCell>
+                    <TableCell className="tabular-nums">Rp{r.priceIdr.toLocaleString("id-ID")}</TableCell>
+                    <TableCell>
+                      <Badge variant={r.status === "PAID" ? "success" : "warning"}>{r.status}</Badge>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {new Date(r.createdAt).toLocaleDateString("id-ID")}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

@@ -2,6 +2,27 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { t } from "@/lib/i18n";
+import { TICKET_STATUSES, ticketStatusVariant } from "@/lib/ticket-meta";
+import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface TicketRow {
   id: string;
@@ -20,6 +41,8 @@ interface Detail {
   messages: Array<{ id: string; authorId: string; body: string; createdAt: string }>;
 }
 
+const STATUSES = TICKET_STATUSES;
+
 export default function AdminSupportPage() {
   const [tickets, setTickets] = useState<TicketRow[]>([]);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -27,6 +50,7 @@ export default function AdminSupportPage() {
   const [error, setError] = useState("");
 
   async function refresh() {
+    setError("");
     try {
       setTickets(await api.admin.support());
     } catch (e) {
@@ -70,87 +94,88 @@ export default function AdminSupportPage() {
   }
 
   return (
-    <div>
-      <div className="hero">
-        <h1>Support</h1>
-        <p>Tiket customer. Balas dan ubah status.</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("adminSupport.title")} subtitle={t("adminSupport.subtitle")} />
+      {error && <ErrorNote message={error} />}
 
-      <div className="card" style={{ marginBottom: 16 }}>
-        <table>
-          <thead>
-            <tr>
-              <th>Subjek</th>
-              <th>Status</th>
-              <th>Prioritas</th>
-              <th>Pesan</th>
-              <th>Dibuat</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tickets.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="sub">
-                  Belum ada tiket.
-                </td>
-              </tr>
-            ) : (
-              tickets.map((t) => (
-                <tr key={t.id} style={{ cursor: "pointer" }} onClick={() => open(t.id)}>
-                  <td>{t.subject}</td>
-                  <td>
-                    <span className={`badge ${t.status === "CLOSED" ? "warn" : "ok"}`}>{t.status}</span>
-                  </td>
-                  <td>{t.priority}</td>
-                  <td>{t.messages.length}</td>
-                  <td>{new Date(t.createdAt).toLocaleDateString("id-ID")}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("adminSupport.col.subject")}</TableHead>
+                <TableHead>{t("adminSupport.col.status")}</TableHead>
+                <TableHead>{t("adminSupport.col.priority")}</TableHead>
+                <TableHead>{t("adminSupport.col.messages")}</TableHead>
+                <TableHead>{t("adminSupport.col.created")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {tickets.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5}>
+                    <EmptyState title={t("adminSupport.empty")} />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                tickets.map((tk) => (
+                  <TableRow key={tk.id} className="cursor-pointer" onClick={() => open(tk.id)}>
+                    <TableCell className="font-medium">{tk.subject}</TableCell>
+                    <TableCell>
+                      <Badge variant={ticketStatusVariant(tk.status)}>{tk.status}</Badge>
+                    </TableCell>
+                    <TableCell>{tk.priority}</TableCell>
+                    <TableCell>{tk.messages.length}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {new Date(tk.createdAt).toLocaleDateString("id-ID")}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
-      {detail && (
-        <div className="dialog-backdrop" onClick={() => setDetail(null)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
-            <h3>{detail.subject}</h3>
-            <p className="sub">
-              {detail.customer.email} · {detail.status}
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, margin: "12px 0" }}>
-              {detail.messages.map((m) => (
-                <div key={m.id} style={{ background: "var(--panel-2)", borderRadius: 10, padding: "8px 12px" }}>
-                  <div style={{ fontSize: 11, opacity: 0.7 }}>{m.authorId}</div>
-                  {m.body}
-                  <div style={{ fontSize: 11, opacity: 0.7 }}>
-                    {new Date(m.createdAt).toLocaleString("id-ID")}
-                  </div>
+      <Dialog open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{detail?.subject}</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            {detail?.customer.email} · {detail?.status}
+          </p>
+          <div className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto">
+            {detail?.messages.map((m) => (
+              <div key={m.id} className="rounded-lg bg-secondary/60 px-3 py-2 text-sm">
+                <div className="text-[11px] opacity-70">{m.authorId}</div>
+                {m.body}
+                <div className="mt-1 text-[11px] opacity-70">
+                  {new Date(m.createdAt).toLocaleString("id-ID")}
                 </div>
-              ))}
-            </div>
-            <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-              <input
-                placeholder="Balas…"
-                value={reply}
-                onChange={(e) => setReply(e.target.value)}
-                style={{ flex: 1 }}
-              />
-              <button onClick={send} disabled={!reply}>
-                Kirim
-              </button>
-            </div>
-            <div className="row-actions">
-              {["OPEN", "PENDING", "RESOLVED", "CLOSED"].map((s) => (
-                <button key={s} className="linklike" onClick={() => setStatus(s)}>
-                  Set {s}
-                </button>
-              ))}
-            </div>
+              </div>
+            ))}
           </div>
-        </div>
-      )}
+          <div className="flex gap-2">
+            <Input
+              placeholder={t("adminSupport.replyPlaceholder")}
+              value={reply}
+              onChange={(e) => setReply(e.target.value)}
+              className="flex-1"
+            />
+            <Button onClick={send} disabled={!reply}>
+              {t("adminSupport.send")}
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {STATUSES.map((s) => (
+              <Button key={s} variant="outline" size="sm" onClick={() => setStatus(s)}>
+                {t("adminSupport.setStatus", { status: s })}
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

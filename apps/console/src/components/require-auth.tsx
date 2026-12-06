@@ -17,6 +17,6 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     }
   }, [loading, user, router]);
 
-  if (loading || !checked) return <p className="sub">Memuat…</p>;
+  if (loading || !checked) return <p className="text-sm text-muted-foreground">Memuat…</p>;
   return <>{children}</>;
 }

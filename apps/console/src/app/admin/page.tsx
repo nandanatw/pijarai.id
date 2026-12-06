@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { t } from "@/lib/i18n";
+import { PageHeader, ErrorNote } from "@/components/page-header";
+import { StatCard } from "@/components/stat-card";
 
 interface Overview {
   customers: { total: number; active: number };
@@ -14,43 +17,44 @@ export default function AdminOverviewPage() {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState("");
 
-  useEffect(() => {
+  function load() {
+    setError("");
     api.admin
       .overview()
       .then(setData)
       .catch((e) => setError(e.message));
+  }
+
+  useEffect(() => {
+    load();
   }, []);
 
   return (
-    <div>
-      <div className="hero">
-        <h1>Overview</h1>
-        <p>Ringkasan platform: customer, pendapatan, model, dan pemakaian (30 hari).</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
-      <div className="grid">
-        <div className="card">
-          <h3>Customers</h3>
-          <div className="value">{data?.customers.total.toLocaleString("id-ID") ?? "—"}</div>
-          <div className="sub">{data?.customers.active ?? "—"} aktif</div>
-        </div>
-        <div className="card">
-          <h3>Pendapatan</h3>
-          <div className="value">
-            Rp{(data?.revenue.grossIdr ?? 0).toLocaleString("id-ID")}
-          </div>
-          <div className="sub">{data?.revenue.paidDeposits ?? 0} deposit lunas</div>
-        </div>
-        <div className="card">
-          <h3>Model Aktif</h3>
-          <div className="value">{data?.models.enabled ?? "—"}</div>
-          <div className="sub">tersedia untuk customer</div>
-        </div>
-        <div className="card">
-          <h3>Request (30h)</h3>
-          <div className="value">{data?.usage.requests.toLocaleString("id-ID") ?? "—"}</div>
-          <div className="sub">{(data?.usage.billedTokens ?? 0).toLocaleString("id-ID")} token terpakai</div>
-        </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("adminOverview.title")} subtitle={t("adminOverview.subtitle")} />
+      {error && <ErrorNote message={error} onRetry={load} />}
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          label={t("adminOverview.customers")}
+          value={data?.customers.total.toLocaleString("id-ID") ?? "—"}
+          sub={data ? t("adminOverview.customersActive", { count: data.customers.active }) : undefined}
+        />
+        <StatCard
+          label={t("adminOverview.revenue")}
+          value={`Rp${(data?.revenue.grossIdr ?? 0).toLocaleString("id-ID")}`}
+          sub={data ? t("adminOverview.paidDeposits", { count: data.revenue.paidDeposits }) : undefined}
+        />
+        <StatCard
+          label={t("adminOverview.modelsEnabled")}
+          value={data?.models.enabled ?? "—"}
+          sub={t("adminOverview.modelsAvailable")}
+        />
+        <StatCard
+          label={t("adminOverview.requests")}
+          value={data?.usage.requests.toLocaleString("id-ID") ?? "—"}
+          sub={data ? t("adminOverview.tokensUsed", { count: data.usage.billedTokens.toLocaleString("id-ID") }) : undefined}
+        />
       </div>
     </div>
   );

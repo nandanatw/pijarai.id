@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { RequireAuth } from "@/components/require-auth";
+import { t } from "@/lib/i18n";
+import { PageHeader, ErrorNote } from "@/components/page-header";
+import { StatCard } from "@/components/stat-card";
 
 interface Balance {
   tier: string;
@@ -16,42 +18,47 @@ export default function DashboardPage() {
   const [totals, setTotals] = useState<{ requests?: number; billedTokens?: number } | null>(null);
   const [error, setError] = useState("");
 
-  useEffect(() => {
+  function load() {
+    setError("");
     api.wallet().then((r) => setBalances(r.balances)).catch((e) => setError(e.message));
     api
       .usageOverview()
       .then((r) => setTotals(r.totals as { requests?: number; billedTokens?: number }))
       .catch(() => undefined);
+  }
+
+  useEffect(() => {
+    load();
   }, []);
 
   return (
-    <RequireAuth>
-      <div className="hero">
-        <h1>Dashboard</h1>
-        <p>Ringkasan saldo token dan pemakaian akun Anda.</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
-      <div className="grid">
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("dashboard.title")} subtitle={t("dashboard.subtitle")} />
+      {error && <ErrorNote message={error} onRetry={load} />}
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {balances.map((b) => (
-          <div className="card" key={b.tier}>
-            <h3>Vault {b.tier}</h3>
-            <div className="value">{b.balanceTokens.toLocaleString("id-ID")}</div>
-            <div className="sub">
-              tersedia {b.availableTokens.toLocaleString("id-ID")} · hold {b.activeHolds.toLocaleString("id-ID")}
-            </div>
-          </div>
+          <StatCard
+            key={b.tier}
+            label={t("dashboard.vault", { tier: b.tier })}
+            value={b.balanceTokens.toLocaleString("id-ID")}
+            sub={t("dashboard.availableHolds", {
+              available: b.availableTokens.toLocaleString("id-ID"),
+              holds: b.activeHolds.toLocaleString("id-ID"),
+            })}
+          />
         ))}
-        <div className="card">
-          <h3>Total Request</h3>
-          <div className="value">{totals?.requests?.toLocaleString("id-ID") ?? "—"}</div>
-          <div className="sub">30 hari terakhir</div>
-        </div>
-        <div className="card">
-          <h3>Total Token Terpakai</h3>
-          <div className="value">{totals?.billedTokens?.toLocaleString("id-ID") ?? "—"}</div>
-          <div className="sub">30 hari terakhir</div>
-        </div>
+        <StatCard
+          label={t("dashboard.totalRequests")}
+          value={totals?.requests?.toLocaleString("id-ID") ?? "—"}
+          sub={t("dashboard.last30d")}
+        />
+        <StatCard
+          label={t("dashboard.billedTokens")}
+          value={totals?.billedTokens?.toLocaleString("id-ID") ?? "—"}
+          sub={t("dashboard.last30d")}
+        />
       </div>
-    </RequireAuth>
+    </div>
   );
 }

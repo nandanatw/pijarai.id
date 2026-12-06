@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { CreditCard } from "lucide-react";
 import { api } from "@/lib/api";
-import { RequireAuth } from "@/components/require-auth";
+import { t } from "@/lib/i18n";
+import { PageHeader, ErrorNote } from "@/components/page-header";
+import { StatCard } from "@/components/stat-card";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface Balance {
   tier: string;
@@ -23,6 +28,7 @@ export default function WalletPage() {
   const [packages, setPackages] = useState<PackageRow[]>([]);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [buying, setBuying] = useState<string | null>(null);
 
   async function refresh() {
     try {
@@ -41,6 +47,7 @@ export default function WalletPage() {
   async function buy(packageId: string) {
     setError("");
     setNotice("");
+    setBuying(packageId);
     try {
       const res = (await api.createDeposit(packageId)) as {
         qrString?: string;
@@ -48,50 +55,69 @@ export default function WalletPage() {
       };
       setNotice(
         res.checkoutUrl
-          ? `Invoice dibuat. Buka: ${res.checkoutUrl}`
+          ? t("wallet.invoiceCheckout", { url: res.checkoutUrl })
           : res.qrString
-            ? "Invoice QRIS dibuat. Scan QR untuk membayar."
-            : "Invoice dibuat.",
+            ? t("wallet.invoiceQris")
+            : t("wallet.invoiceCreated"),
       );
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setBuying(null);
     }
   }
 
   return (
-    <RequireAuth>
-      <div className="hero">
-        <h1>Wallet</h1>
-        <p>Saldo token dua vault (Reguler &amp; Premium) — persis seperti upstream.</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
-      {notice && <p style={{ color: "var(--ok)" }}>{notice}</p>}
-      <div className="grid">
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("wallet.title")} subtitle={t("wallet.subtitle")} />
+      {error && <ErrorNote message={error} />}
+      {notice && (
+        <p className="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success" role="status">
+          {notice}
+        </p>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {balances.map((b) => (
-          <div className="card" key={b.tier}>
-            <h3>Vault {b.tier}</h3>
-            <div className="value">{b.balanceTokens.toLocaleString("id-ID")}</div>
-            <div className="sub">
-              tersedia {b.availableTokens.toLocaleString("id-ID")} · hold {b.activeHolds.toLocaleString("id-ID")}
-            </div>
-          </div>
+          <StatCard
+            key={b.tier}
+            label={t("dashboard.vault", { tier: b.tier })}
+            value={b.balanceTokens.toLocaleString("id-ID")}
+            sub={t("dashboard.availableHolds", {
+              available: b.availableTokens.toLocaleString("id-ID"),
+              holds: b.activeHolds.toLocaleString("id-ID"),
+            })}
+          />
         ))}
       </div>
-      <h2 style={{ marginTop: 32 }}>Paket Token</h2>
-      <div className="grid">
-        {packages.map((p) => (
-          <div className="card" key={p.id}>
-            <h3>{p.label}</h3>
-            <div className="value">Rp{p.priceIdr.toLocaleString("id-ID")}</div>
-            <div className="sub">
-              {(p.tokens / 1_000_000).toLocaleString("id-ID")} juta token · {p.tier}
-            </div>
-            <button style={{ marginTop: 10 }} onClick={() => buy(p.id)}>
-              Beli
-            </button>
-          </div>
-        ))}
+
+      <div>
+        <h2 className="mb-3 text-lg font-semibold text-foreground">{t("wallet.packages")}</h2>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {packages.map((p) => (
+            <Card key={p.id}>
+              <CardHeader>
+                <CardTitle className="text-base">{p.label}</CardTitle>
+                <CardDescription>
+                  {t("wallet.millionTokens", {
+                    count: (p.tokens / 1_000_000).toLocaleString("id-ID"),
+                    tier: p.tier,
+                  })}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex items-center justify-between">
+                <span className="text-xl font-semibold tabular-nums text-foreground">
+                  Rp{p.priceIdr.toLocaleString("id-ID")}
+                </span>
+                <Button onClick={() => buy(p.id)} disabled={buying === p.id}>
+                  <CreditCard className="size-4" />
+                  {t("wallet.buy")}
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
       </div>
-    </RequireAuth>
+    </div>
   );
 }

@@ -1,11 +1,15 @@
 :root {
   --bg: #0b1020;
   --panel: #141a2e;
+  --panel-2: #1b2340;
   --fg: #e8ecf8;
   --muted: #8b97b8;
   --accent: #ffb020;
   --accent-2: #5b8cff;
   --border: #26304d;
+  --ok: #35d07f;
+  --warn: #ffb020;
+  --err: #ff5c7a;
 }
 
 * {

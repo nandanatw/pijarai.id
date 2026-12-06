@@ -123,6 +123,12 @@ export const api = {
       { method: "POST", body: JSON.stringify({ email }) },
       false,
     ),
+  verifyEmail: (token: string) =>
+    request<{ ok: boolean; email: string }>(
+      "/auth/verify-email",
+      { method: "POST", body: JSON.stringify({ token }) },
+      false,
+    ),
   me: () => request<{ id: string; email: string; name: string; role: string }>("/auth/me"),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   forgotPassword: (email: string) =>

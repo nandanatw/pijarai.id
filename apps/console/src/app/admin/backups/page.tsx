@@ -1,7 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Download, RefreshCw } from "lucide-react";
 import { api, downloadFile } from "@/lib/api";
+import { t } from "@/lib/i18n";
+import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface BackupRow {
   name: string;
@@ -30,6 +43,7 @@ export default function AdminBackupsPage() {
   const [running, setRunning] = useState(false);
 
   async function load() {
+    setError("");
     try {
       const res = await api.admin.backups();
       setItems(res.items);
@@ -49,7 +63,7 @@ export default function AdminBackupsPage() {
     setRunning(true);
     try {
       await api.admin.runBackup();
-      setNotice("Backup dimasukkan ke antrean. Muat ulang tabel beberapa saat lagi.");
+      setNotice(t("adminBackups.queued"));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -70,58 +84,75 @@ export default function AdminBackupsPage() {
   }
 
   return (
-    <div>
-      <div className="hero">
-        <h1>Backup Database</h1>
-        <p>Dump harian PostgreSQL (job 02:00). Unduh untuk menyimpan salinan di luar server.</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
-      {notice && <p style={{ color: "var(--ok)" }}>{notice}</p>}
-      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-        <button onClick={runBackup} disabled={running}>
-          {running ? "Mengantre…" : "Buat backup sekarang"}
-        </button>
-        <button onClick={load} disabled={busy !== ""}>
-          Muat ulang
-        </button>
-      </div>
-      {dir && <p className="sub">Direktori: <code>{dir}</code></p>}
-      <div className="card">
-        <table>
-          <thead>
-            <tr>
-              <th>Nama</th>
-              <th>Ukuran</th>
-              <th>Waktu</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="sub">
-                  Belum ada backup. Backup pertama dibuat pada job harian berikutnya.
-                </td>
-              </tr>
-            ) : (
-              items.map((b) => (
-                <tr key={b.name}>
-                  <td>
-                    <code>{b.name}</code>
-                  </td>
-                  <td>{formatBytes(b.sizeBytes)}</td>
-                  <td>{b.createdAt ? new Date(b.createdAt).toLocaleString("id-ID") : "—"}</td>
-                  <td>
-                    <button onClick={() => download(b.name)} disabled={busy === b.name}>
-                      {busy === b.name ? "Mengunduh…" : "Unduh"}
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={t("adminBackups.title")}
+        subtitle={t("adminBackups.subtitle")}
+        actions={
+          <>
+            <Button onClick={runBackup} disabled={running}>
+              {running ? t("adminBackups.queueing") : t("adminBackups.runNow")}
+            </Button>
+            <Button variant="outline" onClick={load} disabled={busy !== ""}>
+              <RefreshCw className="size-4" />
+              {t("adminBackups.reload")}
+            </Button>
+          </>
+        }
+      />
+      {error && <ErrorNote message={error} />}
+      {notice && (
+        <p className="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success" role="status">
+          {notice}
+        </p>
+      )}
+      {dir && (
+        <p className="text-sm text-muted-foreground">
+          {t("adminBackups.dir")} <code className="text-xs">{dir}</code>
+        </p>
+      )}
+
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("adminBackups.col.name")}</TableHead>
+                <TableHead>{t("adminBackups.col.size")}</TableHead>
+                <TableHead>{t("adminBackups.col.time")}</TableHead>
+                <TableHead className="text-right">{t("common.actions")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4}>
+                    <EmptyState title={t("adminBackups.empty")} />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                items.map((b) => (
+                  <TableRow key={b.name}>
+                    <TableCell>
+                      <code className="text-xs">{b.name}</code>
+                    </TableCell>
+                    <TableCell className="tabular-nums">{formatBytes(b.sizeBytes)}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {b.createdAt ? new Date(b.createdAt).toLocaleString("id-ID") : t("common.none")}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button variant="ghost" size="sm" onClick={() => download(b.name)} disabled={busy === b.name}>
+                        <Download className="size-4" />
+                        {busy === b.name ? t("adminBackups.downloading") : t("adminBackups.download")}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </div>
   );
 }

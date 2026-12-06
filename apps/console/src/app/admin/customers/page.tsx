@@ -1,7 +1,29 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Search } from "lucide-react";
 import { api } from "@/lib/api";
+import { t } from "@/lib/i18n";
+import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface CustomerRow {
   id: string;
@@ -34,6 +56,7 @@ export default function AdminCustomersPage() {
   const [busy, setBusy] = useState(false);
 
   async function refresh() {
+    setError("");
     try {
       const res = await api.admin.customers(q, status);
       setRows(res.items);
@@ -66,7 +89,7 @@ export default function AdminCustomersPage() {
   }
 
   async function remove(row: CustomerRow) {
-    if (!window.confirm(`Hapus customer ${row.email}? Tindakan ini permanen.`)) return;
+    if (!window.confirm(t("adminCustomers.deleteConfirm", { email: row.email }))) return;
     try {
       await api.admin.deleteCustomer(row.id);
       await refresh();
@@ -104,137 +127,164 @@ export default function AdminCustomersPage() {
   }
 
   return (
-    <div>
-      <div className="hero">
-        <h1>Customers</h1>
-        <p>Kelola akun customer: status, saldo, dan refund.</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("adminCustomers.title")} subtitle={t("adminCustomers.subtitle")} />
+      {error && <ErrorNote message={error} />}
 
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <input
-            placeholder="Cari email/nama…"
+      <Card>
+        <CardContent className="flex flex-wrap gap-2">
+          <Input
+            placeholder={t("adminCustomers.searchPlaceholder")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            style={{ flex: 1, minWidth: 200 }}
+            className="min-w-[200px] flex-1"
           />
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">Semua status</option>
+          <select
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm text-foreground"
+          >
+            <option value="">{t("adminCustomers.allStatus")}</option>
             <option value="ACTIVE">ACTIVE</option>
             <option value="SUSPENDED">SUSPENDED</option>
           </select>
-          <button onClick={refresh}>Cari</button>
-        </div>
-      </div>
+          <Button onClick={refresh}>
+            <Search className="size-4" />
+            {t("common.search")}
+          </Button>
+        </CardContent>
+      </Card>
 
-      <div className="card">
-        <table>
-          <thead>
-            <tr>
-              <th>Email</th>
-              <th>Nama</th>
-              <th>Status</th>
-              <th>Reguler</th>
-              <th>Premium</th>
-              <th>Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="sub">
-                  Tidak ada customer.
-                </td>
-              </tr>
-            ) : (
-              rows.map((r) => (
-                <tr key={r.id}>
-                  <td>{r.email}</td>
-                  <td>{r.name}</td>
-                  <td>
-                    <span className={`badge ${r.status === "ACTIVE" ? "ok" : "warn"}`}>{r.status}</span>
-                  </td>
-                  <td>
-                    {(r.balances.find((b) => b.tier === "REGULAR")?.balanceTokens ?? 0).toLocaleString("id-ID")}
-                  </td>
-                  <td>
-                    {(r.balances.find((b) => b.tier === "PREMIUM")?.balanceTokens ?? 0).toLocaleString("id-ID")}
-                  </td>
-                  <td className="row-actions">
-                    <button className="linklike" onClick={() => open(r.id)}>
-                      Detail
-                    </button>
-                    <button className="linklike" onClick={() => toggleStatus(r)}>
-                      {r.status === "ACTIVE" ? "Suspend" : "Aktifkan"}
-                    </button>
-                    <button className="linklike" onClick={() => remove(r)}>
-                      Hapus
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {detail && (
-        <div className="dialog-backdrop" onClick={() => setDetail(null)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()}>
-            <h3>{detail.name}</h3>
-            <p className="sub">
-              {detail.email} · {detail.status} · {detail.emailVerified ? "email terverifikasi" : "email belum verifikasi"}
-            </p>
-            <p className="sub">
-              Mirror key: {detail.hasMirrorKey ? "ada" : "belum"}
-              {!detail.hasMirrorKey && (
-                <>
-                  {" "}
-                  <button className="linklike" onClick={provisionKey} disabled={busy}>
-                    Provision sekarang
-                  </button>
-                </>
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("adminCustomers.col.email")}</TableHead>
+                <TableHead>{t("adminCustomers.col.name")}</TableHead>
+                <TableHead>{t("adminCustomers.col.status")}</TableHead>
+                <TableHead>{t("adminCustomers.col.regular")}</TableHead>
+                <TableHead>{t("adminCustomers.col.premium")}</TableHead>
+                <TableHead className="text-right">{t("adminCustomers.col.actions")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <EmptyState title={t("adminCustomers.empty")} />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                rows.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="font-medium">{r.email}</TableCell>
+                    <TableCell>{r.name}</TableCell>
+                    <TableCell>
+                      <Badge variant={r.status === "ACTIVE" ? "success" : "warning"}>{r.status}</Badge>
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {(r.balances.find((b) => b.tier === "REGULAR")?.balanceTokens ?? 0).toLocaleString("id-ID")}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {(r.balances.find((b) => b.tier === "PREMIUM")?.balanceTokens ?? 0).toLocaleString("id-ID")}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => open(r.id)}>
+                          {t("adminCustomers.detail")}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => toggleStatus(r)}>
+                          {r.status === "ACTIVE" ? t("adminCustomers.suspend") : t("adminCustomers.activate")}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => remove(r)}>
+                          <span className="text-destructive">{t("common.delete")}</span>
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
               )}
-            </p>
-            <div className="grid" style={{ marginTop: 12 }}>
-              {detail.balances.map((b) => (
-                <div className="card" key={b.tier}>
-                  <h3>{b.tier}</h3>
-                  <div className="value">{b.balanceTokens.toLocaleString("id-ID")}</div>
-                </div>
-              ))}
-            </div>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
-            <h4 style={{ marginTop: 16 }}>Refund / Kredit</h4>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-              <select value={refund.tier} onChange={(e) => setRefund({ ...refund, tier: e.target.value })}>
-                <option value="REGULAR">REGULAR</option>
-                <option value="PREMIUM">PREMIUM</option>
-              </select>
-              <input
-                placeholder="token"
-                value={refund.tokens}
-                onChange={(e) => setRefund({ ...refund, tokens: e.target.value })}
-              />
+      <Dialog open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{detail?.name}</DialogTitle>
+          </DialogHeader>
+          {detail && (
+            <div className="flex flex-col gap-4">
+              <p className="text-sm text-muted-foreground">
+                {detail.email} · {detail.status} ·{" "}
+                {detail.emailVerified ? t("adminCustomers.emailVerified") : t("adminCustomers.emailUnverified")}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {t("adminCustomers.mirrorKey")}:{" "}
+                {detail.hasMirrorKey ? t("adminCustomers.mirrorKeyHave") : t("adminCustomers.mirrorKeyNone")}
+                {!detail.hasMirrorKey && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="text-primary underline-offset-4 hover:underline disabled:opacity-50"
+                      onClick={provisionKey}
+                      disabled={busy}
+                    >
+                      {t("adminCustomers.provision")}
+                    </button>
+                  </>
+                )}
+              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                {detail.balances.map((b) => (
+                  <div key={b.tier} className="rounded-lg border border-border bg-secondary/40 p-3">
+                    <div className="text-xs uppercase tracking-wide text-muted-foreground">{b.tier}</div>
+                    <div className="text-lg font-semibold tabular-nums">{b.balanceTokens.toLocaleString("id-ID")}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <h4 className="text-sm font-medium">{t("adminCustomers.refundTitle")}</h4>
+                <div className="flex gap-2">
+                  <select
+                    value={refund.tier}
+                    onChange={(e) => setRefund({ ...refund, tier: e.target.value })}
+                    className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm"
+                  >
+                    <option value="REGULAR">REGULAR</option>
+                    <option value="PREMIUM">PREMIUM</option>
+                  </select>
+                  <Input
+                    placeholder="token"
+                    inputMode="numeric"
+                    value={refund.tokens}
+                    onChange={(e) => setRefund({ ...refund, tokens: e.target.value })}
+                    className="flex-1"
+                  />
+                </div>
+                <Input
+                  placeholder={t("adminCustomers.reasonPlaceholder")}
+                  value={refund.reason}
+                  onChange={(e) => setRefund({ ...refund, reason: e.target.value })}
+                />
+              </div>
             </div>
-            <input
-              placeholder="Alasan"
-              value={refund.reason}
-              onChange={(e) => setRefund({ ...refund, reason: e.target.value })}
-              style={{ width: "100%", marginBottom: 8 }}
-            />
-            <div style={{ display: "flex", gap: 8 }}>
-              <button onClick={doRefund} disabled={busy || !refund.tokens || !refund.reason}>
-                Kredit ke vault
-              </button>
-              <button className="linklike" onClick={() => setDetail(null)}>
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          )}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDetail(null)}>
+              {t("common.close")}
+            </Button>
+            <Button onClick={doRefund} disabled={busy || !refund.tokens || !refund.reason}>
+              {t("adminCustomers.creditToVault")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

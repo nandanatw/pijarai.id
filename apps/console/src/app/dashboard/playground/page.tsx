@@ -1,9 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Download,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Send,
+  Settings2,
+  Square,
+  X,
+} from "lucide-react";
 import { api } from "@/lib/api";
-import { RequireAuth } from "@/components/require-auth";
 import { renderMarkdown } from "@/lib/markdown";
+import { t } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   DEFAULT_PARAMS,
   exportMarkdown,
@@ -12,7 +25,6 @@ import {
   saveConversations,
   titleFrom,
   type ChatMessage,
-  type ChatParams,
   type Conversation,
 } from "@/lib/chat-store";
 
@@ -25,7 +37,7 @@ interface ModelRow {
 function emptyConversation(model: string): Conversation {
   return {
     id: newId(),
-    title: "Percakapan baru",
+    title: t("playground.untitled"),
     model,
     systemPrompt: "",
     params: { ...DEFAULT_PARAMS },
@@ -77,14 +89,14 @@ export default function PlaygroundPage() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [active?.messages]);
 
-  // Delegate clicks on rendered markdown copy buttons.
+  // Delegate clicks on rendered markdown copy buttons (data-code contract).
   const onMessagesClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.classList.contains("md-copy")) {
       const code = decodeURIComponent(target.dataset.code ?? "");
       void navigator.clipboard?.writeText(code);
-      target.textContent = "Copied!";
-      setTimeout(() => (target.textContent = "Copy"), 1200);
+      target.textContent = t("common.copied");
+      setTimeout(() => (target.textContent = t("common.copy")), 1200);
     }
   }, []);
 
@@ -185,7 +197,11 @@ export default function PlaygroundPage() {
       if (!res.ok || !res.body) {
         const text = await res.text().catch(() => "");
         let msg = `Error ${res.status}`;
-        try { msg = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? msg; } catch { /* raw */ }
+        try {
+          msg = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? msg;
+        } catch {
+          /* raw */
+        }
         upd((m) => ({ ...m, content: msg, error: true }));
         return;
       }
@@ -205,7 +221,7 @@ export default function PlaygroundPage() {
       if (buffer) handleLine(buffer);
     } catch (e) {
       if ((e as Error).name === "AbortError") {
-        upd((m) => ({ ...m, content: m.content + "\n\n_[dihentikan]_" }));
+        upd((m) => ({ ...m, content: m.content + t("playground.stopped") }));
       } else {
         upd((m) => ({ ...m, content: m.content || (e as Error).message, error: true }));
       }
@@ -227,7 +243,6 @@ export default function PlaygroundPage() {
 
   async function regenerate() {
     if (!active || busyRef.current) return;
-    // Drop the last assistant turn and re-run from the preceding user turn.
     const msgs = [...active.messages];
     while (msgs.length && msgs[msgs.length - 1]!.role === "assistant") msgs.pop();
     if (!msgs.length) return;
@@ -250,10 +265,7 @@ export default function PlaygroundPage() {
 
   function download(kind: "md" | "json") {
     if (!active) return;
-    const data =
-      kind === "md"
-        ? exportMarkdown(active)
-        : JSON.stringify(active, null, 2);
+    const data = kind === "md" ? exportMarkdown(active) : JSON.stringify(active, null, 2);
     const blob = new Blob([data], { type: kind === "md" ? "text/markdown" : "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -266,139 +278,257 @@ export default function PlaygroundPage() {
   const tier = models.find((m) => m.id === active?.model)?.tier;
 
   return (
-    <RequireAuth>
-      <div className="pg-layout">
-        <aside className="pg-side">
-          <button onClick={newChat} style={{ width: "100%" }}>+ Percakapan baru</button>
-          <div className="pg-convos">
-            {conversations.map((c) => (
-              <div key={c.id} className={`pg-convo ${c.id === activeId ? "active" : ""}`}>
-                <button className="pg-convo-open" onClick={() => setActiveId(c.id)}>{c.title}</button>
-                <button className="pg-convo-del linklike" onClick={() => deleteChat(c.id)} title="Hapus">×</button>
-              </div>
-            ))}
-          </div>
-        </aside>
-
-        <main className="pg-main">
-          <div className="pg-toolbar">
-            <select
-              value={active?.model ?? ""}
-              disabled={busy}
-              onChange={(e) => patchActive((c) => ({ ...c, model: e.target.value }))}
+    <div className="grid gap-4 lg:grid-cols-[240px_1fr] lg:h-[calc(100vh-9.5rem)] lg:min-h-[520px]">
+      {/* Conversation list */}
+      <aside className="flex max-h-[200px] flex-col gap-2 overflow-hidden rounded-xl border border-border bg-card p-3 lg:max-h-none">
+        <Button onClick={newChat} className="w-full justify-start">
+          <Plus className="size-4" />
+          {t("playground.newChat")}
+        </Button>
+        <div className="flex flex-1 flex-col gap-1 overflow-y-auto">
+          {conversations.map((c) => (
+            <div
+              key={c.id}
+              className={cn(
+                "group flex items-center rounded-md",
+                c.id === activeId ? "bg-secondary" : "hover:bg-secondary/50",
+              )}
             >
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>{m.displayName} ({m.tier})</option>
-              ))}
-            </select>
-            {tier && <span className={`badge ${tier === "PREMIUM" ? "warn" : "ok"}`}>{tier}</span>}
-            <div style={{ flex: 1 }} />
-            <button className="linklike" onClick={() => setShowSettings((s) => !s)}>Pengaturan</button>
-            <button className="linklike" onClick={() => download("md")} disabled={!active?.messages.length}>Export .md</button>
-            <button className="linklike" onClick={() => download("json")} disabled={!active?.messages.length}>Export .json</button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setActiveId(c.id)}
+                className={cn(
+                  "flex-1 truncate px-2 py-1.5 text-left text-[13px]",
+                  c.id === activeId ? "text-foreground" : "text-muted-foreground group-hover:text-foreground",
+                )}
+              >
+                {c.title}
+              </button>
+              <button
+                type="button"
+                onClick={() => deleteChat(c.id)}
+                title={t("playground.deleteChat")}
+                aria-label={t("playground.deleteChat")}
+                className="px-2 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </aside>
 
-          {showSettings && active && (
-            <div className="card pg-settings">
-              <label className="pg-field">
-                System prompt
-                <textarea
-                  rows={2}
-                  value={active.systemPrompt}
-                  onChange={(e) => patchActive((c) => ({ ...c, systemPrompt: e.target.value }))}
-                  placeholder="Instruksi untuk model (opsional)"
+      {/* Main chat */}
+      <main className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+          <select
+            value={active?.model ?? ""}
+            disabled={busy}
+            onChange={(e) => patchActive((c) => ({ ...c, model: e.target.value }))}
+            className="h-9 max-w-full rounded-md border border-border bg-secondary/60 px-2 text-sm text-foreground"
+          >
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.displayName} ({m.tier})
+              </option>
+            ))}
+          </select>
+          {tier && <Badge variant={tier === "PREMIUM" ? "warning" : "success"}>{tier}</Badge>}
+          <div className="ml-auto flex items-center gap-1">
+            <Button variant="ghost" size="sm" onClick={() => setShowSettings((s) => !s)}>
+              <Settings2 className="size-4" />
+              <span className="hidden sm:inline">{t("playground.settings")}</span>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => download("md")} disabled={!active?.messages.length}>
+              <Download className="size-4" />
+              {t("playground.exportMd")}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => download("json")} disabled={!active?.messages.length}>
+              <Download className="size-4" />
+              {t("playground.exportJson")}
+            </Button>
+          </div>
+        </div>
+
+        {showSettings && active && (
+          <div className="border-b border-border bg-secondary/20 px-4 py-3">
+            <label className="mb-3 block text-[13px] text-muted-foreground">
+              {t("playground.systemPrompt")}
+              <textarea
+                rows={2}
+                value={active.systemPrompt}
+                onChange={(e) => patchActive((c) => ({ ...c, systemPrompt: e.target.value }))}
+                placeholder={t("playground.systemPromptPlaceholder")}
+                className="mt-1 w-full rounded-md border border-border bg-secondary/60 px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              />
+            </label>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="block text-[13px] text-muted-foreground">
+                {t("playground.temperature", { value: active.params.temperature.toFixed(2) })}
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={active.params.temperature}
+                  onChange={(e) =>
+                    patchActive((c) => ({ ...c, params: { ...c.params, temperature: Number(e.target.value) } }))
+                  }
+                  className="mt-2 w-full"
                 />
               </label>
-              <div className="pg-params">
-                <label className="pg-field">
-                  Temperature: {active.params.temperature.toFixed(2)}
-                  <input type="range" min={0} max={2} step={0.05}
-                    value={active.params.temperature}
-                    onChange={(e) => patchActive((c) => ({ ...c, params: { ...c.params, temperature: Number(e.target.value) } }))} />
-                </label>
-                <label className="pg-field">
-                  Top P: {active.params.topP.toFixed(2)}
-                  <input type="range" min={0} max={1} step={0.05}
-                    value={active.params.topP}
-                    onChange={(e) => patchActive((c) => ({ ...c, params: { ...c.params, topP: Number(e.target.value) } }))} />
-                </label>
-                <label className="pg-field">
-                  Max tokens
-                  <input type="number" min={16} max={32768}
-                    value={active.params.maxTokens}
-                    onChange={(e) => patchActive((c) => ({ ...c, params: { ...c.params, maxTokens: Number(e.target.value) } }))} />
-                </label>
-              </div>
+              <label className="block text-[13px] text-muted-foreground">
+                {t("playground.topP", { value: active.params.topP.toFixed(2) })}
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={active.params.topP}
+                  onChange={(e) =>
+                    patchActive((c) => ({ ...c, params: { ...c.params, topP: Number(e.target.value) } }))
+                  }
+                  className="mt-2 w-full"
+                />
+              </label>
+              <label className="block text-[13px] text-muted-foreground">
+                {t("playground.maxTokens")}
+                <input
+                  type="number"
+                  min={16}
+                  max={32768}
+                  value={active.params.maxTokens}
+                  onChange={(e) =>
+                    patchActive((c) => ({ ...c, params: { ...c.params, maxTokens: Number(e.target.value) } }))
+                  }
+                  className="mt-2 w-full rounded-md border border-border bg-secondary/60 px-2 py-1.5 text-sm text-foreground"
+                />
+              </label>
             </div>
-          )}
+          </div>
+        )}
 
-          <div className="pg-messages" ref={scrollRef} onClick={onMessagesClick}>
-            {!active?.messages.length && (
-              <p className="sub" style={{ textAlign: "center", marginTop: 40 }}>
-                Mulai percakapan. Tidak perlu API key — memakai akun Anda.
-              </p>
-            )}
-            {active?.messages.map((m) => (
-              <div key={m.id} className={`pg-msg ${m.role} ${m.error ? "err" : ""}`}>
-                <div className="pg-avatar">{m.role === "user" ? "You" : "AI"}</div>
-                <div className="pg-bubble">
-                  {m.reasoning && m.content && (
-                    <details className="pg-reasoning">
-                      <summary>Proses berpikir</summary>
-                      <pre>{m.reasoning}</pre>
-                    </details>
-                  )}
-                  {/* If the model produced only reasoning (no content), show that
-                      text. If it produced nothing at all, say so instead of an
-                      empty bubble (cx/Codex models often return empty upstream). */}
-                  <div
-                    className="md"
-                    dangerouslySetInnerHTML={{
-                      __html: renderMarkdown(
-                        m.content ||
-                          m.reasoning ||
-                          (m.role === "assistant"
-                            ? "_Model tidak mengembalikan teks. Kemungkinan server upstream sedang sibuk — coba lagi atau pilih model lain._"
-                            : ""),
-                      ),
-                    }}
-                  />
-                  {m.usage && (
-                    <div className="pg-usage sub">
-                      {m.model} · prompt {m.usage.prompt} · completion {m.usage.completion} · total {m.usage.total}
-                    </div>
-                  )}
-                  <div className="pg-msg-actions">
-                    <button className="linklike" onClick={() => void navigator.clipboard?.writeText(m.content)}>Copy</button>
-                    {m.role === "user" && <button className="linklike" onClick={() => editUser(m.id)} disabled={busy}>Edit</button>}
+        <div
+          ref={scrollRef}
+          onClick={onMessagesClick}
+          className="flex flex-1 flex-col gap-4 overflow-y-auto p-4"
+        >
+          {!active?.messages.length && (
+            <p className="mx-auto mt-10 max-w-sm text-center text-sm text-muted-foreground">
+              {t("playground.empty")}
+            </p>
+          )}
+          {active?.messages.map((m) => (
+            <div
+              key={m.id}
+              className={cn("group flex items-start gap-2.5", m.role === "user" && "flex-row-reverse")}
+            >
+              <div
+                className={cn(
+                  "flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                  m.role === "assistant"
+                    ? "bg-gradient-to-br from-brand to-brand-2 text-brand-foreground"
+                    : "bg-secondary text-muted-foreground",
+                )}
+              >
+                {m.role === "user" ? t("playground.roleYou") : t("playground.roleAi")}
+              </div>
+              <div
+                className={cn(
+                  "max-w-[78%] rounded-xl border px-3 py-2 text-sm leading-relaxed break-words",
+                  m.role === "user" ? "bg-[#223055]" : "bg-secondary/60",
+                  m.error ? "border-destructive text-destructive" : "border-border",
+                )}
+              >
+                {m.reasoning && m.content && (
+                  <details className="mb-2 text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">{t("playground.thinking")}</summary>
+                    <pre className="mt-1.5 whitespace-pre-wrap rounded-md bg-background p-2">{m.reasoning}</pre>
+                  </details>
+                )}
+                {/* If the model produced only reasoning (no content), show that
+                    text. If it produced nothing at all, say so instead of an
+                    empty bubble (cx/Codex models often return empty upstream). */}
+                <div
+                  className="md"
+                  dangerouslySetInnerHTML={{
+                    __html: renderMarkdown(
+                      m.content ||
+                        m.reasoning ||
+                        (m.role === "assistant" ? t("playground.emptyReply") : ""),
+                    ),
+                  }}
+                />
+                {m.usage && (
+                  <div className="mt-1.5 border-t border-border pt-1.5 text-[11px] text-muted-foreground">
+                    {t("playground.usage", {
+                      model: m.model ?? "",
+                      prompt: m.usage.prompt,
+                      completion: m.usage.completion,
+                      total: m.usage.total,
+                    })}
                   </div>
+                )}
+                <div className="mt-1.5 flex gap-2.5 text-xs opacity-0 transition-opacity group-hover:opacity-100">
+                  <button
+                    type="button"
+                    className="text-primary hover:underline"
+                    onClick={() => void navigator.clipboard?.writeText(m.content)}
+                  >
+                    {t("playground.copy")}
+                  </button>
+                  {m.role === "user" && (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-primary hover:underline disabled:opacity-50"
+                      onClick={() => editUser(m.id)}
+                      disabled={busy}
+                    >
+                      <Pencil className="size-3" />
+                      {t("playground.edit")}
+                    </button>
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
+        </div>
 
-          <div className="pg-composer">
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-              rows={2}
-              placeholder="Tulis pesan… (Enter kirim, Shift+Enter baris baru)"
-            />
-            {busy ? (
-              <button onClick={stop}>Stop</button>
-            ) : (
-              <button onClick={send} disabled={!input.trim() || !active}>Kirim</button>
-            )}
-            <button className="linklike" onClick={regenerate} disabled={busy || !active?.messages.length}>Regenerate</button>
-          </div>
-        </main>
-      </div>
-    </RequireAuth>
+        <div className="flex items-end gap-2 border-t border-border px-3 py-3">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            rows={2}
+            placeholder={t("playground.inputPlaceholder")}
+            className="min-h-[2.5rem] flex-1 resize-none rounded-md border border-border bg-secondary/60 px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          />
+          {busy ? (
+            <Button variant="destructive" onClick={stop}>
+              <Square className="size-4" />
+              {t("playground.stop")}
+            </Button>
+          ) : (
+            <Button onClick={send} disabled={!input.trim() || !active}>
+              <Send className="size-4" />
+              {t("playground.send")}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            onClick={regenerate}
+            disabled={busy || !active?.messages.length}
+          >
+            <RefreshCw className="size-4" />
+            <span className="hidden sm:inline">{t("playground.regenerate")}</span>
+          </Button>
+        </div>
+      </main>
+    </div>
   );
 }

@@ -2,6 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { t } from "@/lib/i18n";
+import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface RunRow {
   id: string;
@@ -23,44 +35,48 @@ export default function AdminReconciliationPage() {
   }, []);
 
   return (
-    <div>
-      <div className="hero">
-        <h1>Reconciliation</h1>
-        <p>Perbandingan token PijarAI vs upstream per vault (job harian).</p>
-      </div>
-      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
-      <div className="card">
-        <table>
-          <thead>
-            <tr>
-              <th>Mulai</th>
-              <th>Selesai</th>
-              <th>Status</th>
-              <th>Jumlah Diff</th>
-            </tr>
-          </thead>
-          <tbody>
-            {runs.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="sub">
-                  Belum ada run.
-                </td>
-              </tr>
-            ) : (
-              runs.map((r) => (
-                <tr key={r.id}>
-                  <td>{new Date(r.startedAt).toLocaleString("id-ID")}</td>
-                  <td>{r.finishedAt ? new Date(r.finishedAt).toLocaleString("id-ID") : "—"}</td>
-                  <td>
-                    <span className={`badge ${r.status === "COMPLETED" ? "ok" : "warn"}`}>{r.status}</span>
-                  </td>
-                  <td>{r.diffCount}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("adminReconciliation.title")} subtitle={t("adminReconciliation.subtitle")} />
+      {error && <ErrorNote message={error} />}
+
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("adminReconciliation.col.start")}</TableHead>
+                <TableHead>{t("adminReconciliation.col.finish")}</TableHead>
+                <TableHead>{t("adminReconciliation.col.status")}</TableHead>
+                <TableHead>{t("adminReconciliation.col.diffs")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {runs.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4}>
+                    <EmptyState title={t("adminReconciliation.empty")} />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                runs.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                      {new Date(r.startedAt).toLocaleString("id-ID")}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                      {r.finishedAt ? new Date(r.finishedAt).toLocaleString("id-ID") : t("common.none")}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={r.status === "COMPLETED" ? "success" : "warning"}>{r.status}</Badge>
+                    </TableCell>
+                    <TableCell className="tabular-nums">{r.diffCount}</TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </div>
   );
 }
