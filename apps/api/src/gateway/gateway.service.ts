@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from "@nestjs/common";
+import { Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import {
   CustomerStatus,
   TokenTier,
@@ -66,8 +66,10 @@ export class GatewayService {
   /** Resolve model entitlement (tier + multiplier + max output). */
   async resolveModel(upstreamModelId: string): Promise<ResolvedEntitlement> {
     const model = await this.prisma.model.findUnique({ where: { upstreamModelId } });
-    if (!model) throw new UnauthorizedException(`Model not available: ${upstreamModelId}`);
-    if (!model.enabled) throw new UnauthorizedException(`Model disabled: ${upstreamModelId}`);
+    // A missing or disabled model is not an authentication problem; report 404 so
+    // clients can distinguish "bad model id" from "bad credentials".
+    if (!model) throw new NotFoundException(`Model not available: ${upstreamModelId}`);
+    if (!model.enabled) throw new NotFoundException(`Model disabled: ${upstreamModelId}`);
     return {
       upstreamModelId: model.upstreamModelId,
       provider: model.provider,
