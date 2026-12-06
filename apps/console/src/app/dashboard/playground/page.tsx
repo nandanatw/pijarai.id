@@ -349,13 +349,17 @@ export default function PlaygroundPage() {
                     </details>
                   )}
                   {/* If the model produced only reasoning (no content), show that
-                      text rather than an empty bubble. */}
+                      text. If it produced nothing at all, say so instead of an
+                      empty bubble (cx/Codex models often return empty upstream). */}
                   <div
                     className="md"
                     dangerouslySetInnerHTML={{
                       __html: renderMarkdown(
                         m.content ||
-                          (m.reasoning ? m.reasoning : m.role === "assistant" ? "_[tidak ada jawaban]_" : ""),
+                          m.reasoning ||
+                          (m.role === "assistant"
+                            ? "_Model tidak mengembalikan teks. Kemungkinan server upstream sedang sibuk — coba lagi atau pilih model lain._"
+                            : ""),
                       ),
                     }}
                   />
