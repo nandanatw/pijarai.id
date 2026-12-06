@@ -40,6 +40,7 @@ export default function PlaygroundPage() {
   const [activeId, setActiveId] = useState<string>("");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [showSettings, setShowSettings] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -128,6 +129,7 @@ export default function PlaygroundPage() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    busyRef.current = true;
     setBusy(true);
 
     const upd = (fn: (m: ChatMessage) => ChatMessage) =>
@@ -135,6 +137,36 @@ export default function PlaygroundPage() {
         ...c,
         messages: c.messages.map((m) => (m.id === assistantId ? fn(m) : m)),
       }));
+
+    const handleLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) return;
+      const data = trimmed.slice(5).trim();
+      if (data === "[DONE]" || data === "") return;
+      try {
+        const parsed = JSON.parse(data) as {
+          choices?: Array<{ delta?: { content?: string; reasoning_content?: string; reasoning?: string } }>;
+          usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+        };
+        const delta = parsed.choices?.[0]?.delta;
+        if (delta?.content) upd((m) => ({ ...m, content: m.content + delta.content }));
+        // Different upstreams use `reasoning_content` or `reasoning`.
+        const reasoning = delta?.reasoning_content ?? delta?.reasoning;
+        if (reasoning) upd((m) => ({ ...m, reasoning: (m.reasoning ?? "") + reasoning }));
+        if (parsed.usage) {
+          upd((m) => ({
+            ...m,
+            usage: {
+              prompt: parsed.usage!.prompt_tokens ?? 0,
+              completion: parsed.usage!.completion_tokens ?? 0,
+              total: parsed.usage!.total_tokens ?? 0,
+            },
+          }));
+        }
+      } catch {
+        // ignore non-JSON keepalive lines
+      }
+    };
 
     try {
       const res = await api.authFetch("/v1/playground/chat", {
@@ -167,34 +199,10 @@ export default function PlaygroundPage() {
         buffer += decoder.decode(value, { stream: true });
         const parts = buffer.split("\n");
         buffer = parts.pop() ?? "";
-        for (const line of parts) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const data = trimmed.slice(5).trim();
-          if (data === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(data) as {
-              choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
-              usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-            };
-            const delta = parsed.choices?.[0]?.delta;
-            if (delta?.content) upd((m) => ({ ...m, content: m.content + delta.content }));
-            if (delta?.reasoning_content) upd((m) => ({ ...m, reasoning: (m.reasoning ?? "") + delta.reasoning_content }));
-            if (parsed.usage) {
-              upd((m) => ({
-                ...m,
-                usage: {
-                  prompt: parsed.usage!.prompt_tokens ?? 0,
-                  completion: parsed.usage!.completion_tokens ?? 0,
-                  total: parsed.usage!.total_tokens ?? 0,
-                },
-              }));
-            }
-          } catch {
-            // ignore non-JSON keepalive lines
-          }
-        }
+        for (const line of parts) handleLine(line);
       }
+      // Flush any trailing line not terminated by a newline.
+      if (buffer) handleLine(buffer);
     } catch (e) {
       if ((e as Error).name === "AbortError") {
         upd((m) => ({ ...m, content: m.content + "\n\n_[dihentikan]_" }));
@@ -203,12 +211,13 @@ export default function PlaygroundPage() {
       }
     } finally {
       abortRef.current = null;
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   async function send() {
-    if (!active || !input.trim() || busy) return;
+    if (!active || !input.trim() || busyRef.current) return;
     const userMsg: ChatMessage = { id: newId(), role: "user", content: input.trim(), createdAt: Date.now() };
     patchActive((c) => ({ ...c, messages: [...c.messages, userMsg] }));
     setInput("");
@@ -217,7 +226,7 @@ export default function PlaygroundPage() {
   }
 
   async function regenerate() {
-    if (!active || busy) return;
+    if (!active || busyRef.current) return;
     // Drop the last assistant turn and re-run from the preceding user turn.
     const msgs = [...active.messages];
     while (msgs.length && msgs[msgs.length - 1]!.role === "assistant") msgs.pop();
@@ -333,17 +342,23 @@ export default function PlaygroundPage() {
               <div key={m.id} className={`pg-msg ${m.role} ${m.error ? "err" : ""}`}>
                 <div className="pg-avatar">{m.role === "user" ? "You" : "AI"}</div>
                 <div className="pg-bubble">
-                  {m.reasoning && (
+                  {m.reasoning && m.content && (
                     <details className="pg-reasoning">
                       <summary>Proses berpikir</summary>
                       <pre>{m.reasoning}</pre>
                     </details>
                   )}
-                  {m.role === "assistant" ? (
-                    <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
-                  ) : (
-                    <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
-                  )}
+                  {/* If the model produced only reasoning (no content), show that
+                      text rather than an empty bubble. */}
+                  <div
+                    className="md"
+                    dangerouslySetInnerHTML={{
+                      __html: renderMarkdown(
+                        m.content ||
+                          (m.reasoning ? m.reasoning : m.role === "assistant" ? "_[tidak ada jawaban]_" : ""),
+                      ),
+                    }}
+                  />
                   {m.usage && (
                     <div className="pg-usage sub">
                       {m.model} · prompt {m.usage.prompt} · completion {m.usage.completion} · total {m.usage.total}
