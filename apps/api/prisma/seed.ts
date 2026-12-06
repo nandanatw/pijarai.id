@@ -14,14 +14,9 @@ async function hashPassword(password: string): Promise<string> {
   return `scrypt$${salt}$${derived.toString("hex")}`;
 }
 
-const MOCK_MODELS = [
-  { id: "mimo-7b", provider: "weizerouter-regular", name: "MiMo 7B", tier: TokenTier.REGULAR, mult: 1, ctx: 32768, max: 4096 },
-  { id: "qwen2.5-72b", provider: "weizerouter-regular", name: "Qwen2.5 72B", tier: TokenTier.REGULAR, mult: 1.5, ctx: 131072, max: 8192 },
-  { id: "deepseek-v3", provider: "weizerouter-regular", name: "DeepSeek V3", tier: TokenTier.REGULAR, mult: 2, ctx: 65536, max: 8192 },
-  { id: "claude-sonnet-4.5", provider: "weizerouter-premium", name: "Claude Sonnet 4.5", tier: TokenTier.PREMIUM, mult: 5, ctx: 200000, max: 8192 },
-  { id: "gpt-6", provider: "weizerouter-premium", name: "GPT-6", tier: TokenTier.PREMIUM, mult: 6, ctx: 128000, max: 16384 },
-  { id: "gemini-3-high", provider: "weizerouter-premium", name: "Gemini 3 High", tier: TokenTier.PREMIUM, mult: 4, ctx: 1000000, max: 16384 },
-];
+// NOTE: model catalog is NOT seeded. The real models come from the upstream
+// catalog via `POST /admin/models/sync` (WeizeRouter `/v1/models`). Seeding
+// placeholder ids here previously left phantom models that the edge rejected.
 
 const TOKEN_PACKAGES = [
   { tier: TokenTier.REGULAR, tokens: 5_000_000n, priceIdr: 150_000, label: "5J Token Reguler", sortOrder: 1 },
@@ -64,31 +59,6 @@ async function main(): Promise<void> {
     });
   }
 
-  for (const model of MOCK_MODELS) {
-    await prisma.model.upsert({
-      where: { upstreamModelId: model.id },
-      update: {
-        provider: model.provider,
-        displayName: model.name,
-        tier: model.tier,
-        multiplier: model.mult,
-        contextWindow: model.ctx,
-        maxOutput: model.max,
-        enabled: true,
-      },
-      create: {
-        upstreamModelId: model.id,
-        provider: model.provider,
-        displayName: model.name,
-        tier: model.tier,
-        multiplier: model.mult,
-        contextWindow: model.ctx,
-        maxOutput: model.max,
-        enabled: true,
-      },
-    });
-  }
-
   for (const pkg of TOKEN_PACKAGES) {
     const existing = await prisma.tokenPackage.findFirst({
       where: { tier: pkg.tier, tokens: pkg.tokens },
@@ -99,7 +69,8 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `Seed complete. Admin: ${adminEmail}. ${MOCK_MODELS.length} models, ${TOKEN_PACKAGES.length} packages.`,
+    `Seed complete. Admin: ${adminEmail}. ${TOKEN_PACKAGES.length} packages. ` +
+      "Run POST /admin/models/sync to load the real model catalog.",
   );
 }
 

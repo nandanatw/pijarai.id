@@ -54,6 +54,7 @@ export class AdminModelsController {
   @Post("sync")
   async sync() {
     const upstreamModels = await this.upstream.listModels();
+    const ids = upstreamModels.map((m) => m.id);
     let upserted = 0;
     for (const model of upstreamModels) {
       await this.prisma.model.upsert({
@@ -80,7 +81,14 @@ export class AdminModelsController {
       });
       upserted += 1;
     }
-    return { synced: upserted };
+    // Disable any model that is no longer offered upstream (e.g. stale seed
+    // placeholders like `mimo-7b`), so the public catalog only exposes models
+    // the edge will actually accept.
+    const disabled = await this.prisma.model.updateMany({
+      where: { upstreamModelId: { notIn: ids }, enabled: true },
+      data: { enabled: false },
+    });
+    return { synced: upserted, disabled: disabled.count };
   }
 
   @Patch(":id")

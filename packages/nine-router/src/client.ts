@@ -23,6 +23,21 @@ export interface NineRouterClientOptions extends NineRouterAuthOptions {
   /** Optional bearer used for the public `/v1` LLM path (mirror keys are passed per-request). */
   defaultMirrorKey?: string;
   timeoutMs?: number;
+  /**
+   * Real upstream catalog source (WeizeRouter). 9Router's `/api/models` lists
+   * providers 9Router knows about, which is NOT the same set/namespace the
+   * WeizeRouter edge accepts (`wz/...`, `claude-*`, `gpt-*`, `cx/*`, `ag/*`).
+   * When configured, `listModels` reads this `/v1/models` and uses
+   * `product_tier` for REGULAR/PREMIUM. A resolver lets the caller read the
+   * current master key from the database (rotations need no restart).
+   */
+  catalog?: () => Promise<{
+    baseUrl: string;
+    apiKey: string;
+    /** 9Router connection prefixes used to route each tier to the upstream edge. */
+    regularPrefix?: string;
+    premiumPrefix?: string;
+  } | undefined>;
 }
 
 /**
@@ -34,8 +49,10 @@ export class NineRouterClient implements UpstreamProvider {
   private readonly auth: NineRouterAuth;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly options: NineRouterClientOptions;
 
   constructor(options: NineRouterClientOptions) {
+    this.options = options;
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.auth = new NineRouterAuth(options);
     this.fetchImpl = options.fetchImpl ?? fetch;
@@ -195,13 +212,21 @@ export class NineRouterClient implements UpstreamProvider {
   // ── Catalog / usage ────────────────────────────────────────
 
   async listModels(): Promise<UpstreamModel[]> {
+    // Prefer the real upstream catalog: it is the source of truth for the model
+    // ids the edge will actually accept and for each model's product tier.
+    const catalog = this.options.catalog ? await this.options.catalog() : undefined;
+    if (catalog?.apiKey) {
+      return this.listCatalogModels(catalog);
+    }
     const response = await this.adminFetch("/api/models");
     const payload = await this.json<Record<string, unknown>>(response, "listModels");
     const list = (payload.models ?? payload.data ?? payload) as unknown[];
     if (!Array.isArray(list)) return [];
     return list.map((item) => {
       const record = item as Record<string, unknown>;
-      const id = String(record.id ?? record.model ?? "");
+      // 9Router catalog entries carry `model` (+ `provider`/`fullModel`), not `id`.
+      // Prefer `fullModel` so the routed id is unambiguous, then `model`.
+      const id = String(record.fullModel ?? record.model ?? record.id ?? "");
       return {
         id,
         provider: String(record.provider ?? ""),
@@ -213,6 +238,51 @@ export class NineRouterClient implements UpstreamProvider {
         enabled: record.disabled !== true,
       };
     });
+  }
+
+  /** Read the real upstream `/v1/models` (WeizeRouter) and map product_tier to a TokenTier. */
+  private async listCatalogModels(catalog: {
+    baseUrl: string;
+    apiKey: string;
+    regularPrefix?: string;
+    premiumPrefix?: string;
+  }): Promise<UpstreamModel[]> {
+    const base = catalog.baseUrl.replace(/\/+$/, "");
+    const response = await this.fetchImpl(`${base}/v1/models`, {
+      headers: { authorization: `Bearer ${catalog.apiKey}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`Upstream catalog failed (${response.status}): ${text.slice(0, 200)}`);
+    }
+    const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
+    const list = payload.data ?? [];
+    return list
+      .map((record): UpstreamModel | null => {
+        const rawId = String(record.id ?? "");
+        if (!rawId) return null;
+        const tier =
+          String(record.product_tier ?? "").toLowerCase() === "premium"
+            ? TokenTier.PREMIUM
+            : TokenTier.REGULAR;
+        // 9Router routes `prefix/upstreamModelId`, where prefix is the provider
+        // connection's registered name. Prefix by tier so the request reaches the
+        // correct WeizeRouter connection.
+        const prefix = tier === TokenTier.PREMIUM ? catalog.premiumPrefix : catalog.regularPrefix;
+        const caps = (record.caps ?? {}) as Record<string, unknown>;
+        return {
+          id: prefix ? `${prefix}/${rawId}` : rawId,
+          provider: String(record.owned_by ?? ""),
+          displayName: rawId,
+          tier,
+          multiplier: 1,
+          contextWindow: typeof caps.contextWindow === "number" ? caps.contextWindow : null,
+          maxOutput: typeof caps.maxOutput === "number" ? caps.maxOutput : null,
+          enabled: true,
+        };
+      })
+      .filter((m): m is UpstreamModel => m !== null);
   }
 
   async getUsageStats(period: string): Promise<UpstreamUsageSnapshot> {

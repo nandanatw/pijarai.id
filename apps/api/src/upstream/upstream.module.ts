@@ -42,6 +42,33 @@ interface NineRouterSettings {
               });
               return saved?.valueCiphertext ? crypto.decrypt(saved.valueCiphertext) : undefined;
             },
+            // The real model catalog (ids + product_tier) comes from WeizeRouter,
+            // not 9Router's provider view. Read the stored master key per call so
+            // a rotated key is picked up without a restart. The connection
+            // prefixes come from the registered provider configs.
+            catalog: async () => {
+              const saved = await prisma.providerConfig.findFirst({
+                where: { kind: ProviderConfigKind.WEIZEROUTER_MASTER, tier: "REGULAR" },
+                orderBy: { updatedAt: "desc" },
+              });
+              const apiKey = saved?.valueCiphertext
+                ? crypto.decrypt(saved.valueCiphertext)
+                : process.env.WEIZEROUTER_REGULAR_MASTER_KEY;
+              if (!apiKey) return undefined;
+              const registered = await prisma.providerConfig.findMany({
+                where: { kind: ProviderConfigKind.WEIZEROUTER_MASTER },
+              });
+              const prefixFor = (tier: "REGULAR" | "PREMIUM") =>
+                registered.find((c) => c.tier === tier)?.status.match(/^registered:[^:]+:[^:]+$/)
+                  ? `weizerouter-${tier.toLowerCase()}`
+                  : undefined;
+              return {
+                baseUrl: saved?.baseUrl ?? process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.web.id",
+                apiKey,
+                regularPrefix: prefixFor("REGULAR"),
+                premiumPrefix: prefixFor("PREMIUM"),
+              };
+            },
           });
         }
         return new MockUpstream();
