@@ -260,3 +260,281 @@ button:disabled {
   width: 100%;
   max-width: 460px;
 }
+
+/* ── Playground chat ─────────────────────────────────────── */
+.pg-layout {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+  height: calc(100vh - 180px);
+  min-height: 520px;
+}
+
+.pg-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.pg-convos {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pg-convo {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.pg-convo.active {
+  background: var(--panel-2);
+}
+
+.pg-convo-open {
+  flex: 1;
+  text-align: left;
+  background: none;
+  color: var(--muted);
+  padding: 8px;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pg-convo.active .pg-convo-open,
+.pg-convo-open:hover {
+  color: var(--fg);
+}
+
+.pg-convo-del {
+  color: var(--muted);
+  padding: 0 8px;
+  font-size: 16px;
+}
+
+.pg-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.pg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.pg-settings {
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+}
+
+.pg-field {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.pg-field input,
+.pg-field textarea {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.pg-params {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.pg-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pg-msg {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.pg-msg.user {
+  flex-direction: row-reverse;
+}
+
+.pg-avatar {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.pg-msg.assistant .pg-avatar {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #0b1020;
+}
+
+.pg-bubble {
+  max-width: 78%;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.pg-msg.user .pg-bubble {
+  background: #223055;
+}
+
+.pg-msg.err .pg-bubble {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.pg-msg-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.pg-msg:hover .pg-msg-actions {
+  opacity: 1;
+}
+
+.pg-usage {
+  margin-top: 6px;
+  font-size: 11px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.pg-reasoning {
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pg-reasoning pre {
+  white-space: pre-wrap;
+  background: var(--panel);
+  padding: 8px;
+  border-radius: 8px;
+  margin: 6px 0 0;
+}
+
+.pg-composer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.pg-composer textarea {
+  flex: 1;
+  resize: none;
+}
+
+/* Markdown rendering */
+.md .md-p {
+  margin: 0 0 8px;
+}
+
+.md .md-h {
+  margin: 10px 0 6px;
+  font-size: 15px;
+}
+
+.md .md-list {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+.md .md-inline {
+  background: var(--panel);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+
+.md .md-code {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 8px 0;
+  background: var(--panel);
+}
+
+.md .md-code-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.md .md-copy {
+  background: none;
+  color: var(--accent-2);
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+.md .md-code pre {
+  margin: 0;
+  padding: 10px;
+  overflow-x: auto;
+}
+
+.md .md-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  white-space: pre;
+}
+
+@media (max-width: 720px) {
+  .pg-layout {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .pg-side {
+    max-height: 180px;
+  }
+}

@@ -1,8 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { RequireAuth } from "@/components/require-auth";
+import { renderMarkdown } from "@/lib/markdown";
+import {
+  DEFAULT_PARAMS,
+  exportMarkdown,
+  loadConversations,
+  newId,
+  saveConversations,
+  titleFrom,
+  type ChatMessage,
+  type ChatParams,
+  type Conversation,
+} from "@/lib/chat-store";
 
 interface ModelRow {
   id: string;
@@ -10,39 +22,142 @@ interface ModelRow {
   tier: string;
 }
 
+function emptyConversation(model: string): Conversation {
+  return {
+    id: newId(),
+    title: "Percakapan baru",
+    model,
+    systemPrompt: "",
+    params: { ...DEFAULT_PARAMS },
+    messages: [],
+    updatedAt: Date.now(),
+  };
+}
+
 export default function PlaygroundPage() {
   const [models, setModels] = useState<ModelRow[]>([]);
-  const [model, setModel] = useState("");
-  const [prompt, setPrompt] = useState("Halo PijarAI!");
-  const [output, setOutput] = useState("");
-  const [usage, setUsage] = useState<string>("");
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState<string>("");
+  const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const active = useMemo(
+    () => conversations.find((c) => c.id === activeId) ?? null,
+    [conversations, activeId],
+  );
 
   useEffect(() => {
     api
       .models()
       .then((m) => {
         setModels(m);
-        if (m[0]) setModel(m[0].id);
+        const stored = loadConversations();
+        if (stored.length > 0) {
+          setConversations(stored);
+          setActiveId(stored[0]!.id);
+        } else if (m[0]) {
+          const c = emptyConversation(m[0].id);
+          setConversations([c]);
+          setActiveId(c.id);
+        }
       })
       .catch(() => undefined);
   }, []);
 
-  async function run() {
-    setOutput("");
-    setUsage("");
+  useEffect(() => {
+    if (conversations.length > 0) saveConversations(conversations);
+  }, [conversations]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [active?.messages]);
+
+  // Delegate clicks on rendered markdown copy buttons.
+  const onMessagesClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.classList.contains("md-copy")) {
+      const code = decodeURIComponent(target.dataset.code ?? "");
+      void navigator.clipboard?.writeText(code);
+      target.textContent = "Copied!";
+      setTimeout(() => (target.textContent = "Copy"), 1200);
+    }
+  }, []);
+
+  function patchActive(update: (c: Conversation) => Conversation) {
+    setConversations((prev) => prev.map((c) => (c.id === activeId ? update(c) : c)));
+  }
+
+  function newChat() {
+    const model = active?.model ?? models[0]?.id ?? "";
+    const c = emptyConversation(model);
+    setConversations((prev) => [c, ...prev]);
+    setActiveId(c.id);
+  }
+
+  function deleteChat(id: string) {
+    setConversations((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      if (id === activeId && next[0]) setActiveId(next[0].id);
+      return next;
+    });
+  }
+
+  async function stream(messages: ChatMessage[]) {
+    if (!active) return;
+    const model = active.model;
+    const params = active.params;
+    const assistantId = newId();
+    const history = [
+      ...(active.systemPrompt.trim() ? [{ role: "system" as const, content: active.systemPrompt.trim() }] : []),
+      ...messages.map((m) => ({ role: m.role, content: m.content })),
+    ];
+
+    patchActive((c) => ({
+      ...c,
+      title: c.messages.length === 0 && messages[0] ? titleFrom(messages[0].content) : c.title,
+      messages: [
+        ...c.messages,
+        { id: assistantId, role: "assistant", content: "", model, createdAt: Date.now() },
+      ],
+      updatedAt: Date.now(),
+    }));
+
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
+
+    const upd = (fn: (m: ChatMessage) => ChatMessage) =>
+      patchActive((c) => ({
+        ...c,
+        messages: c.messages.map((m) => (m.id === assistantId ? fn(m) : m)),
+      }));
+
     try {
-      // Session-authenticated: no API key needed, uses the logged-in account.
       const res = await api.authFetch("/v1/playground/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], stream: true }),
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          messages: history,
+          stream: true,
+          temperature: params.temperature,
+          top_p: params.topP,
+          max_tokens: params.maxTokens,
+        }),
       });
       if (!res.ok || !res.body) {
-        setOutput(`Error ${res.status}: ${await res.text()}`);
+        const text = await res.text().catch(() => "");
+        let msg = `Error ${res.status}`;
+        try { msg = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? msg; } catch { /* raw */ }
+        upd((m) => ({ ...m, content: msg, error: true }));
         return;
       }
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -50,61 +165,220 @@ export default function PlaygroundPage() {
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
+        const parts = buffer.split("\n");
+        buffer = parts.pop() ?? "";
+        for (const line of parts) {
           const trimmed = line.trim();
           if (!trimmed.startsWith("data:")) continue;
           const data = trimmed.slice(5).trim();
           if (data === "[DONE]") continue;
           try {
-            const parsed = JSON.parse(data);
-            const delta = parsed.choices?.[0]?.delta?.content;
-            if (delta) setOutput((prev) => prev + delta);
+            const parsed = JSON.parse(data) as {
+              choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+              usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+            };
+            const delta = parsed.choices?.[0]?.delta;
+            if (delta?.content) upd((m) => ({ ...m, content: m.content + delta.content }));
+            if (delta?.reasoning_content) upd((m) => ({ ...m, reasoning: (m.reasoning ?? "") + delta.reasoning_content }));
             if (parsed.usage) {
-              setUsage(
-                `prompt ${parsed.usage.prompt_tokens} · completion ${parsed.usage.completion_tokens} · total ${parsed.usage.total_tokens}`,
-              );
+              upd((m) => ({
+                ...m,
+                usage: {
+                  prompt: parsed.usage!.prompt_tokens ?? 0,
+                  completion: parsed.usage!.completion_tokens ?? 0,
+                  total: parsed.usage!.total_tokens ?? 0,
+                },
+              }));
             }
           } catch {
-            // ignore
+            // ignore non-JSON keepalive lines
           }
         }
       }
     } catch (e) {
-      setOutput((e as Error).message);
+      if ((e as Error).name === "AbortError") {
+        upd((m) => ({ ...m, content: m.content + "\n\n_[dihentikan]_" }));
+      } else {
+        upd((m) => ({ ...m, content: m.content || (e as Error).message, error: true }));
+      }
     } finally {
+      abortRef.current = null;
       setBusy(false);
     }
   }
 
+  async function send() {
+    if (!active || !input.trim() || busy) return;
+    const userMsg: ChatMessage = { id: newId(), role: "user", content: input.trim(), createdAt: Date.now() };
+    patchActive((c) => ({ ...c, messages: [...c.messages, userMsg] }));
+    setInput("");
+    const next = [...active.messages, userMsg];
+    await stream(next);
+  }
+
+  async function regenerate() {
+    if (!active || busy) return;
+    // Drop the last assistant turn and re-run from the preceding user turn.
+    const msgs = [...active.messages];
+    while (msgs.length && msgs[msgs.length - 1]!.role === "assistant") msgs.pop();
+    if (!msgs.length) return;
+    patchActive((c) => ({ ...c, messages: msgs }));
+    await stream(msgs);
+  }
+
+  function editUser(id: string) {
+    if (!active || busy) return;
+    const idx = active.messages.findIndex((m) => m.id === id);
+    if (idx < 0) return;
+    const target = active.messages[idx]!;
+    setInput(target.content);
+    patchActive((c) => ({ ...c, messages: c.messages.slice(0, idx) }));
+  }
+
+  function stop() {
+    abortRef.current?.abort();
+  }
+
+  function download(kind: "md" | "json") {
+    if (!active) return;
+    const data =
+      kind === "md"
+        ? exportMarkdown(active)
+        : JSON.stringify(active, null, 2);
+    const blob = new Blob([data], { type: kind === "md" ? "text/markdown" : "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${active.title.replace(/\s+/g, "-").slice(0, 40) || "chat"}.${kind}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const tier = models.find((m) => m.id === active?.model)?.tier;
+
   return (
     <RequireAuth>
-      <div className="hero">
-        <h1>Playground</h1>
-        <p>Uji model secara streaming memakai akun Anda. Tidak perlu API key.</p>
-      </div>
-      <div className="card">
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-          <select value={model} onChange={(e) => setModel(e.target.value)}>
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.displayName} ({m.tier})
-              </option>
+      <div className="pg-layout">
+        <aside className="pg-side">
+          <button onClick={newChat} style={{ width: "100%" }}>+ Percakapan baru</button>
+          <div className="pg-convos">
+            {conversations.map((c) => (
+              <div key={c.id} className={`pg-convo ${c.id === activeId ? "active" : ""}`}>
+                <button className="pg-convo-open" onClick={() => setActiveId(c.id)}>{c.title}</button>
+                <button className="pg-convo-del linklike" onClick={() => deleteChat(c.id)} title="Hapus">×</button>
+              </div>
             ))}
-          </select>
-          <button onClick={run} disabled={busy || !model}>
-            {busy ? "…" : "Kirim"}
-          </button>
-        </div>
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          rows={3}
-          style={{ width: "100%" }}
-        />
-        {usage && <p className="sub">Token: {usage}</p>}
-        <pre style={{ marginTop: 16, whiteSpace: "pre-wrap" }}>{output}</pre>
+          </div>
+        </aside>
+
+        <main className="pg-main">
+          <div className="pg-toolbar">
+            <select
+              value={active?.model ?? ""}
+              disabled={busy}
+              onChange={(e) => patchActive((c) => ({ ...c, model: e.target.value }))}
+            >
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>{m.displayName} ({m.tier})</option>
+              ))}
+            </select>
+            {tier && <span className={`badge ${tier === "PREMIUM" ? "warn" : "ok"}`}>{tier}</span>}
+            <div style={{ flex: 1 }} />
+            <button className="linklike" onClick={() => setShowSettings((s) => !s)}>Pengaturan</button>
+            <button className="linklike" onClick={() => download("md")} disabled={!active?.messages.length}>Export .md</button>
+            <button className="linklike" onClick={() => download("json")} disabled={!active?.messages.length}>Export .json</button>
+          </div>
+
+          {showSettings && active && (
+            <div className="card pg-settings">
+              <label className="pg-field">
+                System prompt
+                <textarea
+                  rows={2}
+                  value={active.systemPrompt}
+                  onChange={(e) => patchActive((c) => ({ ...c, systemPrompt: e.target.value }))}
+                  placeholder="Instruksi untuk model (opsional)"
+                />
+              </label>
+              <div className="pg-params">
+                <label className="pg-field">
+                  Temperature: {active.params.temperature.toFixed(2)}
+                  <input type="range" min={0} max={2} step={0.05}
+                    value={active.params.temperature}
+                    onChange={(e) => patchActive((c) => ({ ...c, params: { ...c.params, temperature: Number(e.target.value) } }))} />
+                </label>
+                <label className="pg-field">
+                  Top P: {active.params.topP.toFixed(2)}
+                  <input type="range" min={0} max={1} step={0.05}
+                    value={active.params.topP}
+                    onChange={(e) => patchActive((c) => ({ ...c, params: { ...c.params, topP: Number(e.target.value) } }))} />
+                </label>
+                <label className="pg-field">
+                  Max tokens
+                  <input type="number" min={16} max={32768}
+                    value={active.params.maxTokens}
+                    onChange={(e) => patchActive((c) => ({ ...c, params: { ...c.params, maxTokens: Number(e.target.value) } }))} />
+                </label>
+              </div>
+            </div>
+          )}
+
+          <div className="pg-messages" ref={scrollRef} onClick={onMessagesClick}>
+            {!active?.messages.length && (
+              <p className="sub" style={{ textAlign: "center", marginTop: 40 }}>
+                Mulai percakapan. Tidak perlu API key — memakai akun Anda.
+              </p>
+            )}
+            {active?.messages.map((m) => (
+              <div key={m.id} className={`pg-msg ${m.role} ${m.error ? "err" : ""}`}>
+                <div className="pg-avatar">{m.role === "user" ? "You" : "AI"}</div>
+                <div className="pg-bubble">
+                  {m.reasoning && (
+                    <details className="pg-reasoning">
+                      <summary>Proses berpikir</summary>
+                      <pre>{m.reasoning}</pre>
+                    </details>
+                  )}
+                  {m.role === "assistant" ? (
+                    <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+                  ) : (
+                    <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+                  )}
+                  {m.usage && (
+                    <div className="pg-usage sub">
+                      {m.model} · prompt {m.usage.prompt} · completion {m.usage.completion} · total {m.usage.total}
+                    </div>
+                  )}
+                  <div className="pg-msg-actions">
+                    <button className="linklike" onClick={() => void navigator.clipboard?.writeText(m.content)}>Copy</button>
+                    {m.role === "user" && <button className="linklike" onClick={() => editUser(m.id)} disabled={busy}>Edit</button>}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="pg-composer">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+              rows={2}
+              placeholder="Tulis pesan… (Enter kirim, Shift+Enter baris baru)"
+            />
+            {busy ? (
+              <button onClick={stop}>Stop</button>
+            ) : (
+              <button onClick={send} disabled={!input.trim() || !active}>Kirim</button>
+            )}
+            <button className="linklike" onClick={regenerate} disabled={busy || !active?.messages.length}>Regenerate</button>
+          </div>
+        </main>
       </div>
     </RequireAuth>
   );
