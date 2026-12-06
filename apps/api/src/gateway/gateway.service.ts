@@ -12,7 +12,8 @@ import { KeysService } from "../keys/keys.service";
 import { hashApiKey } from "../common/api-key.util";
 
 export interface AuthenticatedKey {
-  apiKeyId: string;
+  /** Null for the session-authenticated Playground path (no API key). */
+  apiKeyId: string | null;
   customer: AuthUser;
   mirrorKey: string;
 }
@@ -58,6 +59,36 @@ export class GatewayService {
         name: apiKey.customer.name,
         role: apiKey.customer.role as AuthUser["role"],
         status: apiKey.customer.status as AuthUser["status"],
+      },
+      mirrorKey,
+    };
+  }
+
+  /**
+   * Resolve the gateway context from a console session (JWT) instead of an API
+   * key, for the in-console Playground. Requires a provisioned mirror key; a
+   * NULL apiKeyId is recorded on usage so this path is distinguishable.
+   */
+  async authenticateSession(user: AuthUser): Promise<AuthenticatedKey> {
+    const customer = await this.prisma.customer.findUnique({ where: { id: user.id } });
+    if (!customer) throw new UnauthorizedException("Account not found");
+    if (customer.status !== CustomerStatus.ACTIVE) {
+      throw new UnauthorizedException("Account suspended");
+    }
+    const mirrorKey = await this.keys.getMirrorKey(customer.id).catch(() => null);
+    if (!mirrorKey) {
+      throw new UnauthorizedException(
+        "Mirror upstream key belum dibuat. Buka halaman API Keys untuk menyiapkannya.",
+      );
+    }
+    return {
+      apiKeyId: null,
+      customer: {
+        id: customer.id,
+        email: customer.email,
+        name: customer.name,
+        role: customer.role as AuthUser["role"],
+        status: customer.status as AuthUser["status"],
       },
       mirrorKey,
     };

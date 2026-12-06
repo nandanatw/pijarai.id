@@ -18,7 +18,7 @@ export interface RateLimitOptions {
   /** Window length in seconds. */
   windowSeconds: number;
   /** How the bucket key is derived. */
-  scope: "apiKey" | "ip";
+  scope: "apiKey" | "ip" | "user";
 }
 
 export const RateLimit = (options: RateLimitOptions): MethodDecorator & ClassDecorator =>
@@ -46,7 +46,9 @@ export class RateLimitGuard implements CanActivate {
     const identity =
       options.scope === "apiKey"
         ? this.apiKeyIdentity(request)
-        : this.ipIdentity(request);
+        : options.scope === "user"
+          ? this.userIdentity(request)
+          : this.ipIdentity(request);
 
     const key = `rl:${options.scope}:${identity}:${context.getClass().name}.${context.getHandler().name}`;
     const result = await this.limiter.consume(key, options.limit, options.windowSeconds);
@@ -70,6 +72,12 @@ export class RateLimitGuard implements CanActivate {
     const raw = header?.startsWith("Bearer ") ? header.slice(7) : "anonymous";
     // Hash so the raw key is never persisted in Redis.
     return createHash("sha256").update(raw).digest("hex").slice(0, 32);
+  }
+
+  private userIdentity(request: FastifyRequest): string {
+    // Set by JwtAuthGuard before this guard runs on the same route.
+    const user = (request as FastifyRequest & { user?: { id?: string } }).user;
+    return user?.id ?? this.ipIdentity(request);
   }
 
   private ipIdentity(request: FastifyRequest): string {

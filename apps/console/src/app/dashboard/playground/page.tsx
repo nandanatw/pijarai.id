@@ -13,7 +13,6 @@ interface ModelRow {
 export default function PlaygroundPage() {
   const [models, setModels] = useState<ModelRow[]>([]);
   const [model, setModel] = useState("");
-  const [apiKey, setApiKey] = useState("");
   const [prompt, setPrompt] = useState("Halo PijarAI!");
   const [output, setOutput] = useState("");
   const [usage, setUsage] = useState<string>("");
@@ -34,9 +33,10 @@ export default function PlaygroundPage() {
     setUsage("");
     setBusy(true);
     try {
-      const res = await fetch(`${api.base}/v1/chat/completions`, {
+      // Session-authenticated: no API key needed, uses the logged-in account.
+      const res = await api.authFetch("/v1/playground/chat", {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], stream: true }),
       });
       if (!res.ok || !res.body) {
@@ -82,7 +82,7 @@ export default function PlaygroundPage() {
     <RequireAuth>
       <div className="hero">
         <h1>Playground</h1>
-        <p>Uji model secara streaming. Masukkan API key Anda (dibuat di halaman API Keys).</p>
+        <p>Uji model secara streaming memakai akun Anda. Tidak perlu API key.</p>
       </div>
       <div className="card">
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
@@ -93,13 +93,7 @@ export default function PlaygroundPage() {
               </option>
             ))}
           </select>
-          <input
-            style={{ flex: 1, minWidth: 240 }}
-            placeholder="pk_live_…"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-          />
-          <button onClick={run} disabled={busy || !apiKey}>
+          <button onClick={run} disabled={busy || !model}>
             {busy ? "…" : "Kirim"}
           </button>
         </div>

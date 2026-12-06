@@ -102,6 +102,13 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
 
 export const api = {
   base: BASE,
+  /** Authenticated fetch with the session token attached (used for SSE). */
+  authFetch: (path: string, init: RequestInit = {}) => {
+    const headers: Record<string, string> = { ...((init.headers as Record<string, string>) ?? {}) };
+    const token = getToken();
+    if (token) headers.authorization = `Bearer ${token}`;
+    return fetch(`${BASE}${path}`, { ...init, headers });
+  },
   login: (email: string, password: string) =>
     request<{ accessToken: string; refreshToken: string; user: unknown }>(
       "/auth/login",

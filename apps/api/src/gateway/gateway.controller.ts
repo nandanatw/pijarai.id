@@ -21,10 +21,11 @@ import type { UpstreamProvider } from "@pijarai/upstream";
 import { PrismaService } from "../prisma";
 import { BillingService } from "../billing/billing.service";
 import { UPSTREAM_PROVIDER } from "../upstream/upstream.module";
-import { Public } from "../auth/auth.guard";
+import { CurrentUser, Public } from "../auth/auth.guard";
 import { RateLimit, RateLimitGuard } from "../common/rate-limit.guard";
 import { MetricsService } from "../metrics/metrics.service";
 import { GatewayService } from "./gateway.service";
+import type { AuthUser } from "@pijarai/types";
 
 /** Upper bound on a single request body to bound hold size and upstream cost. */
 const MAX_REQUEST_BYTES = 1_000_000;
@@ -82,6 +83,79 @@ export class GatewayController {
         },
       })),
     };
+  }
+
+  /**
+   * Session-authenticated chat for the in-console Playground. Uses the logged-in
+   * user's mirror key and vault; no customer API key required. JWT guard applies
+   * (route is not @Public), so this is same-origin only.
+   */
+  @Post("playground/chat")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 30, windowSeconds: 60, scope: "user" })
+  async playgroundChat(
+    @CurrentUser() user: AuthUser,
+    @Res() reply: FastifyReply,
+    @Body() body: ChatCompletionRequest,
+  ): Promise<void> {
+    if (!body?.model || !Array.isArray(body.messages)) {
+      throw new BadRequestException("`model` and `messages` are required");
+    }
+    const bodyBytes = JSON.stringify(body).length;
+    if (bodyBytes > MAX_REQUEST_BYTES) {
+      throw new BadRequestException(`Request too large (${bodyBytes} bytes, max ${MAX_REQUEST_BYTES})`);
+    }
+
+    const auth = await this.gateway.authenticateSession(user);
+    const model = await this.gateway.resolveModel(body.model);
+    const vault = await this.vaultFor(auth.customer.id, model.tier);
+    const requestId = `req_${randomUUID()}`;
+    const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
+    const { tokens: holdTokens } = this.gateway.estimateHoldTokens(body, model.multiplier, defaultMaxOutput);
+
+    const held = await this.billing.hold({
+      customerId: auth.customer.id,
+      vaultId: vault.id,
+      tier: model.tier,
+      requestId,
+      tokens: holdTokens,
+    });
+    if (!held) {
+      reply.status(402).send({
+        error: {
+          message: `Saldo token vault ${model.tier} tidak cukup untuk request ini`,
+          type: "insufficient_balance",
+          code: "insufficient_balance",
+        },
+      });
+      return;
+    }
+
+    const startedAt = Date.now();
+    try {
+      await this.prisma.usageRecord.create({
+        data: {
+          customerId: auth.customer.id,
+          apiKeyId: null,
+          model: model.upstreamModelId,
+          tier: model.tier,
+          vaultId: vault.id,
+          multiplier: model.multiplier,
+          requestId,
+          status: "PENDING",
+          streamed: true,
+        },
+      });
+      await this.streamResponse(reply, auth, model, body, requestId, startedAt);
+    } catch (error) {
+      await this.billing.release(requestId).catch(() => undefined);
+      await this.prisma.usageRecord
+        .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
+        .catch(() => undefined);
+      if (!reply.sent) {
+        reply.status(502).send({ error: { message: (error as Error).message, type: "upstream_error" } });
+      }
+    }
   }
 
   @Public()
