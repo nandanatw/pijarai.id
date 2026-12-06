@@ -15,6 +15,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import {
   TokenTier,
   type ChatCompletionRequest,
+  type UpstreamChunk,
   type UsageCounts,
 } from "@pijarai/types";
 import type { UpstreamProvider } from "@pijarai/upstream";
@@ -326,28 +327,58 @@ export class GatewayController {
     startedAt: number,
     origin?: string,
   ): Promise<void> {
-    // Take over the raw socket: Fastify must not attempt to send its own reply.
-    reply.hijack();
-    const replyAny = reply.raw;
-    replyAny.writeHead(200, sseHeaders(origin, requestId));
-
     let usage: UsageCounts | null = null;
     let outputText = "";
     const abortController = new AbortController();
 
+    // Open the upstream stream BEFORE hijacking the reply. If it fails before
+    // producing any bytes (e.g. 9Router returns 404/403/502), we can still send
+    // a normal JSON error. Hijacking first would write an empty 200 with
+    // `content-encoding: gzip` (set downstream by Caddy's `encode gzip`), which
+    // clients report as "decompression failed" on a genuinely empty body.
+    const upstreamStream = this.upstream.streamChat({
+      mirrorKey: auth.mirrorKey,
+      request: body,
+      signal: abortController.signal,
+    });
+    const iterator = upstreamStream[Symbol.asyncIterator]();
+
+    let first: IteratorResult<UpstreamChunk>;
     try {
-      for await (const chunk of this.upstream.streamChat({
-        mirrorKey: auth.mirrorKey,
-        request: body,
-        signal: abortController.signal,
-      })) {
-        if (chunk.usage) usage = chunk.usage;
-        if (!chunk.done) {
-          outputText += extractDeltaText(chunk.data);
-          replyAny.write(`data: ${chunk.data}\n\n`);
-        } else {
-          replyAny.write("data: [DONE]\n\n");
-        }
+      first = await iterator.next();
+    } catch (error) {
+      abortController.abort();
+      await this.billing.release(requestId);
+      await this.prisma.usageRecord
+        .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
+        .catch(() => undefined);
+      if (!reply.sent) {
+        reply.status(502).send({ error: { message: (error as Error).message, type: "upstream_error" } });
+      }
+      return;
+    }
+
+    // Upstream is open: take over the raw socket and stream SSE.
+    reply.hijack();
+    const replyAny = reply.raw;
+    replyAny.writeHead(200, sseHeaders(origin, requestId));
+
+    const writeChunk = (chunk: UpstreamChunk): void => {
+      if (chunk.usage) usage = chunk.usage;
+      if (!chunk.done) {
+        outputText += extractDeltaText(chunk.data);
+        replyAny.write(`data: ${chunk.data}\n\n`);
+      } else {
+        replyAny.write("data: [DONE]\n\n");
+      }
+    };
+
+    try {
+      writeChunk(first.value);
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) break;
+        writeChunk(next.value);
       }
     } catch (error) {
       abortController.abort();
@@ -546,30 +577,60 @@ export class GatewayController {
     startedAt: number,
     origin?: string,
   ): Promise<void> {
-    reply.hijack();
-    const replyAny = reply.raw;
-    replyAny.writeHead(200, sseHeaders(origin, requestId));
-
     let usage: UsageCounts | null = null;
     let outputText = "";
     const abortController = new AbortController();
 
+    // Open the upstream stream before hijacking (see streamResponse): a
+    // pre-stream failure must be able to send a normal JSON error, not an empty
+    // 200 that Caddy gzips into a "decompression failed" response.
+    const upstreamStream = this.upstream.proxyStream({
+      path: upstreamPath,
+      mirrorKey: auth.mirrorKey,
+      body,
+      signal: abortController.signal,
+    });
+    const iterator = upstreamStream[Symbol.asyncIterator]();
+
+    let first: IteratorResult<UpstreamChunk>;
     try {
-      for await (const chunk of this.upstream.proxyStream({
-        path: upstreamPath,
-        mirrorKey: auth.mirrorKey,
-        body,
-        signal: abortController.signal,
-      })) {
-        if (chunk.usage) usage = chunk.usage;
-        if (!chunk.done) {
-          outputText += extractAnyDeltaText(chunk.data);
-          replyAny.write(`data: ${chunk.data}\n\n`);
-        } else {
-          replyAny.write("data: [DONE]\n\n");
-        }
-      }
+      first = await iterator.next();
     } catch (error) {
+      abortController.abort();
+      await this.billing.release(requestId);
+      await this.prisma.usageRecord
+        .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
+        .catch(() => undefined);
+      if (!reply.sent) {
+        reply
+          .status(502)
+          .send({ error: { message: (error as Error).message, type: `upstream_error:${label}` } });
+      }
+      return;
+    }
+
+    reply.hijack();
+    const replyAny = reply.raw;
+    replyAny.writeHead(200, sseHeaders(origin, requestId));
+
+    const writeChunk = (chunk: UpstreamChunk): void => {
+      if (chunk.usage) usage = chunk.usage;
+      if (!chunk.done) {
+        outputText += extractAnyDeltaText(chunk.data);
+        replyAny.write(`data: ${chunk.data}\n\n`);
+      } else {
+        replyAny.write("data: [DONE]\n\n");
+      }
+    };
+
+    try {
+      writeChunk(first.value);
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) break;
+        writeChunk(next.value);
+      }
+    } catch {
       abortController.abort();
       if (outputText.length > 0) {
         const fallback = this.gateway.estimateUsage(body as unknown as ChatCompletionRequest, outputText);
