@@ -1,5 +1,6 @@
 import { GatewayService } from "./gateway.service";
 import { ESTIMATION_BUFFER_TOKENS } from "@pijarai/upstream";
+import { NotFoundException } from "@nestjs/common";
 
 describe("GatewayService estimates", () => {
   const service = new GatewayService({} as never, {} as never);
@@ -27,5 +28,20 @@ describe("GatewayService estimates", () => {
     const usage = service.estimateUsage(body as never, "abcdefgh");
     expect(usage.promptTokens).toBe(Math.ceil(JSON.stringify(body).length / 4) + ESTIMATION_BUFFER_TOKENS);
     expect(usage.completionTokens).toBe(2);
+  });
+
+  describe("resolveModel", () => {
+    function withModel(model: { enabled: boolean } | null) {
+      const prisma = { model: { findUnique: jest.fn(async () => model) } };
+      return new GatewayService(prisma as never, {} as never);
+    }
+
+    it("returns 404 for an unknown model id", async () => {
+      await expect(withModel(null).resolveModel("nope")).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it("returns 404 for a disabled model", async () => {
+      await expect(withModel({ enabled: false }).resolveModel("old")).rejects.toBeInstanceOf(NotFoundException);
+    });
   });
 });
