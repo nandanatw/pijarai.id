@@ -262,21 +262,30 @@ export class NineRouterClient implements UpstreamProvider {
       .map((record): UpstreamModel | null => {
         const rawId = String(record.id ?? "");
         if (!rawId) return null;
-        const tier =
-          String(record.product_tier ?? "").toLowerCase() === "premium"
-            ? TokenTier.PREMIUM
-            : TokenTier.REGULAR;
+        // Only chat models are routable by our gateway. WeizeRouter also lists
+        // non-chat entries (product_tier "audio" with endpoint /v1/audio/speech,
+        // image, etc.); those would surface as broken chat models, so skip them.
+        const productTier = String(record.product_tier ?? "").toLowerCase();
+        if (productTier !== "regular" && productTier !== "premium") return null;
+        const tier = productTier === "premium" ? TokenTier.PREMIUM : TokenTier.REGULAR;
         // 9Router routes `prefix/upstreamModelId`, where prefix is the provider
         // connection's registered name. Prefix by tier so the request reaches the
         // correct WeizeRouter connection.
         const prefix = tier === TokenTier.PREMIUM ? catalog.premiumPrefix : catalog.regularPrefix;
         const caps = (record.caps ?? {}) as Record<string, unknown>;
+        // WeizeRouter reports the real debit multiplier per model (premium models
+        // carry e.g. 2–22; regular models omit it and default to 1). Billing must
+        // match the upstream debit, so carry it through instead of forcing 1.
+        const multiplier =
+          typeof record.multiplier === "number" && Number.isFinite(record.multiplier) && record.multiplier > 0
+            ? record.multiplier
+            : 1;
         return {
           id: prefix ? `${prefix}/${rawId}` : rawId,
           provider: String(record.owned_by ?? ""),
           displayName: rawId,
           tier,
-          multiplier: 1,
+          multiplier,
           contextWindow: typeof caps.contextWindow === "number" ? caps.contextWindow : null,
           maxOutput: typeof caps.maxOutput === "number" ? caps.maxOutput : null,
           enabled: true,

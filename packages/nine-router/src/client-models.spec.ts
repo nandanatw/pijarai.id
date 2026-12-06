@@ -25,7 +25,7 @@ describe("NineRouterClient.listModels (catalog source)", () => {
           object: "list",
           data: [
             { id: "wz/ministral-3-3b", owned_by: "weizerouter", product_tier: "regular", caps: { contextWindow: 32768, maxOutput: 4096 } },
-            { id: "claude-opus-5", owned_by: "weizerouter", product_tier: "premium" },
+            { id: "claude-opus-5", owned_by: "weizerouter", product_tier: "premium", multiplier: 15 },
             { id: "wz/kokoro-tts", owned_by: "weizerouter", product_tier: "audio" },
           ],
         },
@@ -47,14 +47,20 @@ describe("NineRouterClient.listModels (catalog source)", () => {
     assert.equal(regular?.id, "weizerouter-regular/wz/ministral-3-3b");
     assert.equal(regular?.tier, "REGULAR");
     assert.equal(regular?.contextWindow, 32768);
+    // Regular models carry no multiplier upstream -> defaults to 1.
+    assert.equal(regular?.multiplier, 1);
 
     const premium = models.find((m) => m.displayName === "claude-opus-5");
     assert.equal(premium?.id, "weizerouter-premium/claude-opus-5");
     assert.equal(premium?.tier, "PREMIUM");
+    // The real upstream multiplier must be carried through (billing depends on it).
+    assert.equal(premium?.multiplier, 15);
 
-    // Audio-tier entries are not chat models; they default to REGULAR and keep a prefix.
+    // Audio-tier entries are not chat models; they must be skipped entirely so
+    // they never appear as broken chat models in the catalog.
     const audio = models.find((m) => m.displayName === "wz/kokoro-tts");
-    assert.equal(audio?.id, "weizerouter-regular/wz/kokoro-tts");
+    assert.equal(audio, undefined);
+    assert.equal(models.length, 2);
   });
 
   it("falls back to 9Router /api/models when no catalog is configured", async () => {
