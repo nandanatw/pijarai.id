@@ -31,6 +31,28 @@ import type { AuthUser } from "@pijarai/types";
 const MAX_REQUEST_BYTES = 1_000_000;
 
 /**
+ * Headers for a hijacked SSE response. `reply.hijack()` bypasses Fastify's
+ * onSend hooks, so @fastify/cors never adds its headers; a cross-origin
+ * streaming call (console → api) would then fail the CORS check even after a
+ * successful OPTIONS preflight. We echo the request origin and enable
+ * credentials so the browser keeps the streaming connection.
+ */
+function sseHeaders(origin: string | undefined, requestId: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+    connection: "keep-alive",
+    "x-pijarai-request-id": requestId,
+  };
+  if (origin) {
+    headers["access-control-allow-origin"] = origin;
+    headers["access-control-allow-credentials"] = "true";
+    headers["vary"] = "Origin";
+  }
+  return headers;
+}
+
+/**
  * OpenAI-compatible gateway. Auth is by customer API key (Bearer), NOT by JWT,
  * so every route here is marked @Public() to bypass the JWT guard.
  *
@@ -95,6 +117,7 @@ export class GatewayController {
   @RateLimit({ limit: 30, windowSeconds: 60, scope: "user" })
   async playgroundChat(
     @CurrentUser() user: AuthUser,
+    @Req() request: FastifyRequest,
     @Res() reply: FastifyReply,
     @Body() body: ChatCompletionRequest,
   ): Promise<void> {
@@ -233,7 +256,10 @@ export class GatewayController {
       });
 
       if (stream) {
-        await this.streamResponse(reply, auth, model, body, requestId, startedAt);
+        await this.streamResponse(
+          reply, auth, model, body, requestId, startedAt,
+          request.headers["origin"] as string | undefined,
+        );
       } else {
         await this.nonStreamResponse(reply, auth, model, body, requestId, startedAt);
       }
@@ -295,16 +321,12 @@ export class GatewayController {
     body: ChatCompletionRequest,
     requestId: string,
     startedAt: number,
+    origin?: string,
   ): Promise<void> {
     // Take over the raw socket: Fastify must not attempt to send its own reply.
     reply.hijack();
     const replyAny = reply.raw;
-    replyAny.writeHead(200, {
-      "content-type": "text/event-stream",
-      "cache-control": "no-cache",
-      connection: "keep-alive",
-      "x-pijarai-request-id": requestId,
-    });
+    replyAny.writeHead(200, sseHeaders(origin, requestId));
 
     let usage: UsageCounts | null = null;
     let outputText = "";
@@ -473,7 +495,10 @@ export class GatewayController {
       });
 
       if (stream) {
-        await this.proxyStreamResponse(reply, auth, model, body, upstreamPath, label, requestId, startedAt);
+        await this.proxyStreamResponse(
+          reply, auth, model, body, upstreamPath, label, requestId, startedAt,
+          request.headers["origin"] as string | undefined,
+        );
         return;
       }
 
@@ -516,15 +541,11 @@ export class GatewayController {
     label: string,
     requestId: string,
     startedAt: number,
+    origin?: string,
   ): Promise<void> {
     reply.hijack();
     const replyAny = reply.raw;
-    replyAny.writeHead(200, {
-      "content-type": "text/event-stream",
-      "cache-control": "no-cache",
-      connection: "keep-alive",
-      "x-pijarai-request-id": requestId,
-    });
+    replyAny.writeHead(200, sseHeaders(origin, requestId));
 
     let usage: UsageCounts | null = null;
     let outputText = "";
