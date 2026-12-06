@@ -169,7 +169,10 @@ export class GatewayController {
           streamed: true,
         },
       });
-      await this.streamResponse(reply, auth, model, body, requestId, startedAt);
+      await this.streamResponse(
+        reply, auth, model, body, requestId, startedAt,
+        request.headers["origin"] as string | undefined,
+      );
     } catch (error) {
       await this.billing.release(requestId).catch(() => undefined);
       await this.prisma.usageRecord
