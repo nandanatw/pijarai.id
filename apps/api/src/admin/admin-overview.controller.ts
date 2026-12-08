@@ -1,5 +1,6 @@
 import { Controller, Get, Query } from "@nestjs/common";
 import { CustomerRole, CustomerStatus } from "@pijarai/types";
+// Admin accounts are excluded from the customer list by default (role=CUSTOMER).
 import { PrismaService } from "../prisma";
 import { DiskService } from "../common/disk.service";
 import { Roles } from "../auth/auth.guard";
@@ -87,12 +88,15 @@ export class AdminOverviewController {
   async customers(
     @Query("q") q?: string,
     @Query("status") status?: string,
+    @Query("role") role?: string,
     @Query("page") page = "1",
     @Query("pageSize") pageSize = "20",
   ) {
     const take = Math.min(Number(pageSize) || 20, 100);
     const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
     const where = {
+      // Default to customers only; pass ?role=ALL to include admins.
+      ...(role === "ALL" ? {} : { role: (role as CustomerRole) ?? CustomerRole.CUSTOMER }),
       ...(q ? { OR: [{ email: { contains: q, mode: "insensitive" as const } }, { name: { contains: q, mode: "insensitive" as const } }] } : {}),
       ...(status ? { status: status as CustomerStatus } : {}),
     };

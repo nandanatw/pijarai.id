@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
@@ -30,6 +30,7 @@ interface ModelRow {
 
 export default function AdminModelsPage() {
   const [models, setModels] = useState<ModelRow[]>([]);
+  const [counts, setCounts] = useState({ total: 0, enabled: 0, disabled: 0 });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [syncing, setSyncing] = useState(false);
@@ -37,7 +38,9 @@ export default function AdminModelsPage() {
   async function refresh() {
     setError("");
     try {
-      setModels(await api.admin.models());
+      const res = await api.admin.models();
+      setModels(res.models);
+      setCounts(res.counts);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -52,7 +55,7 @@ export default function AdminModelsPage() {
     setSyncing(true);
     try {
       const res = await api.admin.syncModels();
-      setNotice(t("adminModels.synced", { count: res.synced }));
+      setNotice(t("adminModels.synced", { count: res.synced, disabled: res.disabled }));
       await refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -70,16 +73,45 @@ export default function AdminModelsPage() {
     }
   }
 
+  async function remove(m: ModelRow) {
+    if (!window.confirm(t("adminModels.deleteConfirm", { id: m.upstreamModelId }))) return;
+    try {
+      await api.admin.deleteModel(m.id);
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function pruneDisabled() {
+    if (!window.confirm(t("adminModels.pruneConfirm", { count: counts.disabled }))) return;
+    try {
+      const res = await api.admin.pruneDisabledModels();
+      setNotice(t("adminModels.pruned", { count: res.deleted }));
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("adminModels.title")}
         subtitle={t("adminModels.subtitle")}
         actions={
-          <Button onClick={sync} disabled={syncing}>
-            <RefreshCw className="size-4" />
-            {t("adminModels.sync")}
-          </Button>
+          <div className="flex gap-2">
+            {counts.disabled > 0 && (
+              <Button variant="outline" onClick={pruneDisabled}>
+                <Trash2 className="size-4" />
+                {t("adminModels.prune", { count: counts.disabled })}
+              </Button>
+            )}
+            <Button onClick={sync} disabled={syncing}>
+              <RefreshCw className="size-4" />
+              {t("adminModels.sync")}
+            </Button>
+          </div>
         }
       />
       {error && <ErrorNote message={error} />}
@@ -88,6 +120,18 @@ export default function AdminModelsPage() {
           {notice}
         </p>
       )}
+
+      <div className="flex flex-wrap gap-4 text-sm">
+        <span className="rounded-lg border border-border bg-secondary/40 px-3 py-1.5">
+          {t("adminModels.countEnabled")}: <strong className="tabular-nums">{counts.enabled}</strong>
+        </span>
+        <span className="rounded-lg border border-border bg-secondary/40 px-3 py-1.5 text-muted-foreground">
+          {t("adminModels.countDisabled")}: <strong className="tabular-nums">{counts.disabled}</strong>
+        </span>
+        <span className="rounded-lg border border-border bg-secondary/40 px-3 py-1.5 text-muted-foreground">
+          {t("adminModels.countTotal")}: <strong className="tabular-nums">{counts.total}</strong>
+        </span>
+      </div>
 
       <Card>
         <CardContent className="p-0">
@@ -145,9 +189,16 @@ export default function AdminModelsPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="sm" onClick={() => update(m.id, { enabled: !m.enabled })}>
-                        {m.enabled ? t("adminModels.deactivate") : t("adminModels.activate")}
-                      </Button>
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => update(m.id, { enabled: !m.enabled })}>
+                          {m.enabled ? t("adminModels.deactivate") : t("adminModels.activate")}
+                        </Button>
+                        {!m.enabled && (
+                          <Button variant="ghost" size="sm" onClick={() => remove(m)} aria-label={t("adminModels.delete")}>
+                            <Trash2 className="size-4 text-destructive" />
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))

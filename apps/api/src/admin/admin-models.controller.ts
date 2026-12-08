@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Patch, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Patch, Post } from "@nestjs/common";
 import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, Min } from "class-validator";
 import { CustomerRole, TokenTier } from "@pijarai/types";
 import type { UpstreamProvider } from "@pijarai/upstream";
@@ -35,19 +35,26 @@ export class AdminModelsController {
 
   @Get()
   async list() {
-    const models = await this.prisma.model.findMany({ orderBy: { upstreamModelId: "asc" } });
-    return models.map((m) => ({
-      id: m.id,
-      upstreamModelId: m.upstreamModelId,
-      provider: m.provider,
-      displayName: m.displayName,
-      tier: m.tier,
-      multiplier: Number(m.multiplier),
-      contextWindow: m.contextWindow,
-      maxOutput: m.maxOutput,
-      enabled: m.enabled,
-      syncedAt: m.syncedAt.toISOString(),
-    }));
+    const [models, enabled, disabled] = await Promise.all([
+      this.prisma.model.findMany({ orderBy: [{ enabled: "desc" }, { upstreamModelId: "asc" }] }),
+      this.prisma.model.count({ where: { enabled: true } }),
+      this.prisma.model.count({ where: { enabled: false } }),
+    ]);
+    return {
+      counts: { total: models.length, enabled, disabled },
+      models: models.map((m) => ({
+        id: m.id,
+        upstreamModelId: m.upstreamModelId,
+        provider: m.provider,
+        displayName: m.displayName,
+        tier: m.tier,
+        multiplier: Number(m.multiplier),
+        contextWindow: m.contextWindow,
+        maxOutput: m.maxOutput,
+        enabled: m.enabled,
+        syncedAt: m.syncedAt.toISOString(),
+      })),
+    };
   }
 
   /** Pull the upstream catalog and upsert into the Model table. */
@@ -89,6 +96,20 @@ export class AdminModelsController {
       data: { enabled: false },
     });
     return { synced: upserted, disabled: disabled.count };
+  }
+
+  /** Delete a single model row (e.g. a stale placeholder). */
+  @Delete(":id")
+  async remove(@Param("id") id: string) {
+    await this.prisma.model.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  /** Delete every disabled model row in one go (cleanup after a sync). */
+  @Post("prune-disabled")
+  async pruneDisabled() {
+    const result = await this.prisma.model.deleteMany({ where: { enabled: false } });
+    return { deleted: result.count };
   }
 
   @Patch(":id")

@@ -324,8 +324,9 @@ export const api = {
     updatePackage: (id: string, body: Record<string, unknown>) =>
       request(`/admin/packages/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
     models: () =>
-      request<
-        Array<{
+      request<{
+        counts: { total: number; enabled: number; disabled: number };
+        models: Array<{
           id: string;
           upstreamModelId: string;
           provider: string;
@@ -333,11 +334,15 @@ export const api = {
           tier: string;
           multiplier: number;
           enabled: boolean;
-        }>
-      >("/admin/models"),
-    syncModels: () => request<{ synced: number }>("/admin/models/sync", { method: "POST" }),
+        }>;
+      }>("/admin/models"),
+    syncModels: () =>
+      request<{ synced: number; disabled: number }>("/admin/models/sync", { method: "POST" }),
     updateModel: (id: string, body: Record<string, unknown>) =>
       request(`/admin/models/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    deleteModel: (id: string) => request(`/admin/models/${id}`, { method: "DELETE" }),
+    pruneDisabledModels: () =>
+      request<{ deleted: number }>("/admin/models/prune-disabled", { method: "POST" }),
     providers: () =>
       request<
         Array<{ id: string; kind: string; tier: string | null; status: string; configured: boolean }>
