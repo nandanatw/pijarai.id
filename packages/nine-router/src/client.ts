@@ -23,6 +23,10 @@ export interface NineRouterClientOptions extends NineRouterAuthOptions {
   /** Optional bearer used for the public `/v1` LLM path (mirror keys are passed per-request). */
   defaultMirrorKey?: string;
   timeoutMs?: number;
+  /** Retries for transient upstream failures (busy/429/5xx). Default 3. */
+  maxRetries?: number;
+  /** Base backoff delay in ms (exponential + jitter). Default 500. */
+  retryBaseDelayMs?: number;
   /**
    * Real upstream catalog source (WeizeRouter). 9Router's `/api/models` lists
    * providers 9Router knows about, which is NOT the same set/namespace the
@@ -49,6 +53,8 @@ export class NineRouterClient implements UpstreamProvider {
   private readonly auth: NineRouterAuth;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly retryBaseDelayMs: number;
   private readonly options: NineRouterClientOptions;
 
   constructor(options: NineRouterClientOptions) {
@@ -57,6 +63,45 @@ export class NineRouterClient implements UpstreamProvider {
     this.auth = new NineRouterAuth(options);
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 120_000;
+    this.maxRetries = options.maxRetries ?? 3;
+    this.retryBaseDelayMs = options.retryBaseDelayMs ?? 500;
+  }
+
+  /**
+   * POST a JSON body to the upstream LLM path with retry/backoff for TRANSIENT
+   * failures only (HTTP 429, 5xx, network errors, or the WeizeRouter
+   * `wz_engine_busy` load message). 4xx client errors (400/401/403/402) are
+   * never retried. Retries are safe here because the request has not produced a
+   * billable response yet — billing holds/settles in the gateway around this.
+   */
+  private async postWithRetry(
+    url: string,
+    init: RequestInit,
+    label: string,
+  ): Promise<Response> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      try {
+        const response = await this.fetchImpl(url, init);
+        if (response.ok) return response;
+
+        const text = await response.text().catch(() => "");
+        const retriable = isTransient(response.status, text);
+        if (!retriable || attempt === this.maxRetries) {
+          throw new UpstreamError(response.status, text);
+        }
+        lastError = new UpstreamError(response.status, text);
+      } catch (error) {
+        if (error instanceof UpstreamError) throw error;
+        // Network/timeout errors are retriable.
+        lastError = error;
+        if (attempt === this.maxRetries) throw error;
+      }
+      // Exponential backoff with jitter.
+      const delay = this.retryBaseDelayMs * 2 ** attempt + Math.floor(Math.random() * 250);
+      await sleep(delay);
+    }
+    throw lastError instanceof Error ? lastError : new Error(`${label} failed`);
   }
 
   private async adminFetch(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
@@ -90,19 +135,24 @@ export class NineRouterClient implements UpstreamProvider {
     signal?: AbortSignal;
   }): AsyncIterable<UpstreamChunk> {
     const body = { ...options.request, stream: true, stream_options: { include_usage: true } };
-    const response = await this.fetchImpl(`${this.baseUrl}/v1/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${options.mirrorKey}`,
+    // Retry only the initial connection; once bytes start flowing a retry would
+    // duplicate output, so we never retry mid-stream.
+    const response = await this.postWithRetry(
+      `${this.baseUrl}/v1/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${options.mirrorKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: options.signal,
       },
-      body: JSON.stringify(body),
-      signal: options.signal,
-    });
+      "streamChat",
+    );
 
-    if (!response.ok || !response.body) {
-      const text = await response.text().catch(() => "");
-      throw new UpstreamError(response.status, text);
+    if (!response.body) {
+      throw new UpstreamError(response.status, "no response body");
     }
 
     const reader = response.body.getReader();
@@ -134,15 +184,19 @@ export class NineRouterClient implements UpstreamProvider {
     request: ChatCompletionRequest;
     signal?: AbortSignal;
   }): Promise<{ body: unknown; usage: UsageCounts | null }> {
-    const response = await this.fetchImpl(`${this.baseUrl}/v1/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${options.mirrorKey}`,
+    const response = await this.postWithRetry(
+      `${this.baseUrl}/v1/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${options.mirrorKey}`,
+        },
+        body: JSON.stringify({ ...options.request, stream: false }),
+        signal: options.signal,
       },
-      body: JSON.stringify({ ...options.request, stream: false }),
-      signal: options.signal,
-    });
+      "chat",
+    );
     const body = await this.json<Record<string, unknown>>(response, "chat");
     const usage = extractUsage(JSON.stringify(body));
     return { body, usage };
@@ -154,15 +208,19 @@ export class NineRouterClient implements UpstreamProvider {
     body: unknown;
     signal?: AbortSignal;
   }): Promise<{ body: unknown; usage: UsageCounts | null }> {
-    const response = await this.fetchImpl(`${this.baseUrl}${options.path}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${options.mirrorKey}`,
+    const response = await this.postWithRetry(
+      `${this.baseUrl}${options.path}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${options.mirrorKey}`,
+        },
+        body: JSON.stringify(options.body ?? {}),
+        signal: options.signal,
       },
-      body: JSON.stringify(options.body ?? {}),
-      signal: options.signal,
-    });
+      "proxyJson",
+    );
     const body = await this.json<Record<string, unknown>>(response, "proxyJson");
     const usage = extractUsage(JSON.stringify(body));
     return { body, usage };
@@ -174,18 +232,21 @@ export class NineRouterClient implements UpstreamProvider {
     body: unknown;
     signal?: AbortSignal;
   }): AsyncIterable<UpstreamChunk> {
-    const response = await this.fetchImpl(`${this.baseUrl}${options.path}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${options.mirrorKey}`,
+    const response = await this.postWithRetry(
+      `${this.baseUrl}${options.path}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${options.mirrorKey}`,
+        },
+        body: JSON.stringify({ ...(options.body as Record<string, unknown>), stream: true }),
+        signal: options.signal,
       },
-      body: JSON.stringify({ ...(options.body as Record<string, unknown>), stream: true }),
-      signal: options.signal,
-    });
-    if (!response.ok || !response.body) {
-      const text = await response.text().catch(() => "");
-      throw new UpstreamError(response.status, text);
+      "proxyStream",
+    );
+    if (!response.body) {
+      throw new UpstreamError(response.status, "no response body");
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -470,6 +531,27 @@ function inferTier(record: Record<string, unknown>): TokenTier {
   if (raw === TokenTier.PREMIUM) return TokenTier.PREMIUM;
   const provider = String(record.provider ?? "").toLowerCase();
   return provider.includes("premium") ? TokenTier.PREMIUM : TokenTier.REGULAR;
+}
+
+/**
+ * Decide whether an upstream failure is transient (safe to retry). Retriable:
+ * HTTP 429, 5xx, and WeizeRouter's `wz_engine_busy` / high-load messages.
+ * Never retriable: 400/401/403/402 (bad request, auth, permission, no balance).
+ */
+function isTransient(status: number, body: string): boolean {
+  if (status === 429) return true;
+  if (status >= 500 && status <= 599) return true;
+  const lower = body.toLowerCase();
+  return (
+    lower.includes("wz_engine_busy") ||
+    lower.includes("server_load_busy") ||
+    lower.includes("antrean beban tinggi") ||
+    lower.includes("high load")
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function numberOrZero(value: unknown): number {

@@ -35,6 +35,9 @@ interface NineRouterSettings {
             baseUrl: nr.baseUrl ?? process.env.NINEROUTER_BASE_URL ?? "http://localhost:20128",
             cliToken: nr.cliToken ?? (process.env.NINEROUTER_CLI_TOKEN || undefined),
             adminPassword: nr.adminPassword ?? (process.env.NINEROUTER_ADMIN_PASSWORD || undefined),
+            // Retry transient upstream failures (busy/429/5xx) with backoff.
+            maxRetries: Number(process.env.UPSTREAM_MAX_RETRIES ?? 3),
+            retryBaseDelayMs: Number(process.env.UPSTREAM_RETRY_BASE_DELAY_MS ?? 500),
             resolveAdminPassword: async () => {
               const saved = await prisma.providerConfig.findFirst({
                 where: { kind: ProviderConfigKind.NINEROUTER_ADMIN, tier: null },
