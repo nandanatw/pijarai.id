@@ -11,9 +11,11 @@ Alur: `git push` → **CI** lulus → **Deploy** SSH ke VPS → `scripts/deploy.
 Di PC (PowerShell), generate key tanpa passphrase:
 
 ```powershell
-ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\pijarai_deploy" -N ""
+ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\pijarai_deploy" -N '""' -C "pijarai-deploy"
 ```
-(Saat prompt konfirmasi, Enter saja.)
+> Penting: di PowerShell pakai `-N '""'` (kutip tunggal di luar, ganda di dalam).
+> `-N ""` biasa akan error `option requires an argument -- N` karena PowerShell
+> membuang argumen kosong.
 
 Ini membuat dua file:
 - `~/.ssh/pijarai_deploy` (private — untuk GitHub)
@@ -22,10 +24,14 @@ Ini membuat dua file:
 ## 2. Pasang public key di VPS
 
 ```powershell
-Get-Content $env:USERPROFILE\.ssh\pijarai_deploy.pub | ssh root@191.222.34.248 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+type "$env:USERPROFILE\.ssh\pijarai_deploy.pub" | ssh root@191.222.34.248 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && echo OK"
 ```
 
-Sekarang SSH key ini bisa login ke VPS tanpa password.
+Uji login tanpa password (harus keluar `masuk-ok` tanpa diminta password):
+
+```powershell
+ssh -i "$env:USERPROFILE\.ssh\pijarai_deploy" root@191.222.34.248 "echo masuk-ok"
+```
 
 ## 3. Isi GitHub Secrets
 
