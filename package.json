@@ -16,6 +16,7 @@
     "db:generate": "pnpm --filter @pijarai/api prisma:generate",
     "db:migrate": "pnpm --filter @pijarai/api prisma:migrate",
     "db:seed": "pnpm --filter @pijarai/api prisma:seed",
+    "smoke": "node scripts/smoke-test.mjs",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md}\""
   },
   "devDependencies": {

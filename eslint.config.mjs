@@ -11,6 +11,8 @@ export default tseslint.config(
       "**/*.d.ts",
       "**/coverage/**",
       "**/next-env.d.ts",
+      // Standalone ops scripts (not part of the app build/lint surface).
+      "scripts/**",
     ],
   },
   js.configs.recommended,

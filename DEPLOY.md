@@ -72,9 +72,26 @@ Cloudflare → SSL/TLS → mode **Full**.
 
 ### 7. Tes
 
+Cek cepat:
 ```bash
 curl https://api.pijarai.id/health/live    # harap: {"ok":true}
 ```
+
+**Smoke test otomatis** (uji alur penuh: login, registrasi, top-up, key, gateway
+stream & non-stream, billing, usage, admin):
+```bash
+cd /root/pijarai.id
+API_BASE_URL=http://localhost:3001 \
+ADMIN_EMAIL=admin@pijarai.id \
+ADMIN_PASSWORD='<SEED_ADMIN_PASSWORD dari .env>' \
+node scripts/smoke-test.mjs
+```
+Hasil: daftar `PASS`/`FAIL` per langkah + ringkasan. Exit code 0 = semua lulus.
+
+> Kalau `EMAIL_REQUIRE_VERIFICATION=true`, smoke test login customer akan
+> di-SKIP (email belum diverifikasi). Untuk uji penuh, set
+> `EMAIL_REQUIRE_VERIFICATION=false` sementara di `.env`, restart API, lalu
+> jalankan lagi.
 
 Browser: **https://console.pijarai.id** → login `admin@pijarai.id` + password
 yang dicatat di langkah 4.
