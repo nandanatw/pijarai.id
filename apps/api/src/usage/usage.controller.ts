@@ -1,4 +1,5 @@
-import { Controller, Get, Param, Query } from "@nestjs/common";
+import { Controller, Get, Param, Query, Res } from "@nestjs/common";
+import type { FastifyReply } from "fastify";
 import { CustomerRole, TokenTier, type AuthUser } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 import { CurrentUser, Roles } from "../auth/auth.guard";
@@ -99,6 +100,68 @@ export class UsageController {
         billedTokens: Number(t._sum.billedTokens ?? 0n),
       })),
     };
+  }
+
+  /** Daily series for charts: billed tokens + requests per day for N days. */
+  @Get("daily")
+  async daily(@CurrentUser() user: AuthUser, @Query("days") days = "30") {
+    const span = Math.min(Math.max(Number(days) || 30, 1), 90);
+    const since = new Date();
+    since.setUTCHours(0, 0, 0, 0);
+    since.setUTCDate(since.getUTCDate() - (span - 1));
+
+    const rows = await this.prisma.usageRecord.findMany({
+      where: { customerId: user.id, status: "SETTLED", createdAt: { gte: since } },
+      select: { createdAt: true, billedTokens: true, tier: true },
+    });
+    const byDay = new Map<string, { billedTokens: number; requests: number; regular: number; premium: number }>();
+    for (let i = 0; i < span; i += 1) {
+      const d = new Date(since);
+      d.setUTCDate(since.getUTCDate() + i);
+      byDay.set(d.toISOString().slice(0, 10), { billedTokens: 0, requests: 0, regular: 0, premium: 0 });
+    }
+    for (const r of rows) {
+      const key = r.createdAt.toISOString().slice(0, 10);
+      const bucket = byDay.get(key);
+      if (!bucket) continue;
+      const billed = Number(r.billedTokens);
+      bucket.billedTokens += billed;
+      bucket.requests += 1;
+      if (r.tier === "PREMIUM") bucket.premium += billed;
+      else bucket.regular += billed;
+    }
+    return [...byDay.entries()].map(([date, v]) => ({ date, ...v }));
+  }
+
+  /** Export the customer's settled usage as CSV. */
+  @Get("export.csv")
+  async exportCsv(@CurrentUser() user: AuthUser, @Res() reply: FastifyReply) {
+    const rows = await this.prisma.usageRecord.findMany({
+      where: { customerId: user.id, status: "SETTLED" },
+      orderBy: { createdAt: "desc" },
+      take: 50_000,
+    });
+    const header = "createdAt,model,tier,promptTokens,completionTokens,cachedTokens,billedTokens,estimated,streamed,latencyMs\n";
+    const body = rows
+      .map((r) =>
+        [
+          r.createdAt.toISOString(),
+          r.model,
+          r.tier,
+          r.promptTokens,
+          r.completionTokens,
+          r.cachedTokens,
+          Number(r.billedTokens),
+          r.estimated,
+          r.streamed,
+          r.latencyMs,
+        ].join(","),
+      )
+      .join("\n");
+    reply
+      .header("content-type", "text/csv; charset=utf-8")
+      .header("content-disposition", 'attachment; filename="pijarai-usage.csv"')
+      .send(header + body);
   }
 }
 

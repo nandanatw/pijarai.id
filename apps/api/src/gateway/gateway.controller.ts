@@ -3,6 +3,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpException,
+  HttpStatus,
   Inject,
   Post,
   Req,
@@ -83,6 +85,29 @@ export class GatewayController {
     });
     if (!vault) throw new BadRequestException(`No ${tier} vault for customer`);
     return vault;
+  }
+
+  /**
+   * Enforce the optional monthly soft quota on a vault. Throws 429 with a clear
+   * message when the estimated request would exceed the calendar-month cap.
+   */
+  private async assertMonthlyQuota(
+    vault: { id: string; monthlyTokenQuota: bigint },
+    estimatedTokens: number,
+  ): Promise<void> {
+    const check = await this.billing.checkMonthlyQuota(vault, estimatedTokens);
+    if (!check.allowed) {
+      throw new HttpException(
+        {
+          error: {
+            message: `Kuota bulanan tercapai (${check.used.toLocaleString("id-ID")}/${check.quota.toLocaleString("id-ID")} token). Hubungi admin atau tunggu bulan berikutnya.`,
+            type: "monthly_quota_exceeded",
+            code: "monthly_quota_exceeded",
+          },
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   /**
@@ -170,6 +195,7 @@ export class GatewayController {
     const requestId = `req_${randomUUID()}`;
     const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
     const { tokens: holdTokens } = this.gateway.estimateHoldTokens(body, model.multiplier, defaultMaxOutput);
+    await this.assertMonthlyQuota(vault, holdTokens);
 
     const held = await this.billing.hold({
       customerId: auth.customer.id,
@@ -249,6 +275,7 @@ export class GatewayController {
       model.multiplier,
       defaultMaxOutput,
     );
+    await this.assertMonthlyQuota(vault, holdTokens);
 
     const held = await this.billing.hold({
       customerId: auth.customer.id,
@@ -517,6 +544,7 @@ export class GatewayController {
       model.multiplier,
       defaultMaxOutput,
     );
+    await this.assertMonthlyQuota(vault, holdTokens);
 
     const held = await this.billing.hold({
       customerId: auth.customer.id,

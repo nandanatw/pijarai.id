@@ -254,15 +254,49 @@ export class BillingService {
       holdGroups.map((g) => [g.vaultId, Number(g._sum.tokens ?? 0n)]),
     );
 
-    return vaults.map((vault) => {
-      const activeHolds = holdsByVault.get(vault.id) ?? 0;
-      return {
-        tier: vault.tier as TokenTier,
-        balanceTokens: Number(vault.balanceTokens),
-        activeHolds,
-        availableTokens: Number(vault.balanceTokens) - activeHolds,
-      };
+    return Promise.all(
+      vaults.map(async (vault) => {
+        const activeHolds = holdsByVault.get(vault.id) ?? 0;
+        const monthUsed = await this.monthBilledTokens(vault.id);
+        return {
+          tier: vault.tier as TokenTier,
+          balanceTokens: Number(vault.balanceTokens),
+          activeHolds,
+          availableTokens: Number(vault.balanceTokens) - activeHolds,
+          monthlyQuota: Number(vault.monthlyTokenQuota),
+          monthUsed,
+        };
+      }),
+    );
+  }
+
+  /**
+   * Current calendar-month billed tokens for a vault (settled usage).
+   * Used to enforce the optional monthly soft quota.
+   */
+  async monthBilledTokens(vaultId: string): Promise<number> {
+    const start = new Date();
+    start.setUTCDate(1);
+    start.setUTCHours(0, 0, 0, 0);
+    const agg = await this.prisma.usageRecord.aggregate({
+      where: { vaultId, status: "SETTLED", settled: true, createdAt: { gte: start } },
+      _sum: { billedTokens: true },
     });
+    return Number(agg._sum.billedTokens ?? 0n);
+  }
+
+  /**
+   * Enforce the vault's monthly quota. Returns true when the request may proceed.
+   * A quota of 0 means unlimited. `additionalTokens` is the estimated hold.
+   */
+  async checkMonthlyQuota(
+    vault: { id: string; monthlyTokenQuota: bigint },
+    additionalTokens: number,
+  ): Promise<{ allowed: boolean; used: number; quota: number }> {
+    const quota = Number(vault.monthlyTokenQuota);
+    if (quota <= 0) return { allowed: true, used: 0, quota: 0 };
+    const used = await this.monthBilledTokens(vault.id);
+    return { allowed: used + additionalTokens <= quota, used, quota };
   }
 
   /**

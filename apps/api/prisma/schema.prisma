@@ -190,6 +190,9 @@ model TokenVault {
   customerId    String
   tier          TokenTier
   balanceTokens BigInt    @default(0)
+  /// Optional soft monthly cap (tokens per calendar month). 0 = unlimited.
+  /// Enforced at the gateway before a hold; resets naturally each month.
+  monthlyTokenQuota BigInt @default(0)
   updatedAt     DateTime  @updatedAt
   createdAt     DateTime  @default(now())
 

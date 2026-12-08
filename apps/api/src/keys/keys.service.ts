@@ -108,6 +108,29 @@ export class KeysService {
     });
   }
 
+  /**
+   * Reset the customer's upstream access: delete the existing mirror 9Router key
+   * (best-effort) and provision a fresh one. Used when a customer's upstream
+   * credentials are compromised or the model allow-list must be rebuilt.
+   */
+  async resetMirrorKey(customerId: string): Promise<{ nrKeyId: string }> {
+    const existing = await this.prisma.nineRouterKey.findUnique({ where: { customerId } });
+    if (existing) {
+      // Best-effort remote delete; proceed even if the upstream is unreachable.
+      await this.upstream.deleteKey(existing.nrKeyId).catch(() => undefined);
+      await this.prisma.nineRouterKey.delete({ where: { customerId } });
+    }
+    const created: CreatedKey = await this.upstream.createKey({ name: `cust_${customerId}` });
+    await this.prisma.nineRouterKey.create({
+      data: {
+        customerId,
+        nrKeyId: created.id,
+        nrKeyCiphertext: this.crypto.encrypt(created.key),
+      },
+    });
+    return { nrKeyId: created.id };
+  }
+
   /** Resolve the mirror key for gateway use. */
   async getMirrorKey(customerId: string): Promise<string> {
     const existing = await this.prisma.nineRouterKey.findUnique({ where: { customerId } });

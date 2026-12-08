@@ -14,6 +14,8 @@ interface Balance {
   balanceTokens: number;
   activeHolds: number;
   availableTokens: number;
+  monthlyQuota: number;
+  monthUsed: number;
 }
 interface PackageRow {
   id: string;
@@ -83,10 +85,17 @@ export default function WalletPage() {
             key={b.tier}
             label={t("dashboard.vault", { tier: b.tier })}
             value={b.balanceTokens.toLocaleString("id-ID")}
-            sub={t("dashboard.availableHolds", {
-              available: b.availableTokens.toLocaleString("id-ID"),
-              holds: b.activeHolds.toLocaleString("id-ID"),
-            })}
+            sub={
+              b.monthlyQuota > 0
+                ? t("wallet.quotaUsed", {
+                    used: b.monthUsed.toLocaleString("id-ID"),
+                    quota: b.monthlyQuota.toLocaleString("id-ID"),
+                  })
+                : t("dashboard.availableHolds", {
+                    available: b.availableTokens.toLocaleString("id-ID"),
+                    holds: b.activeHolds.toLocaleString("id-ID"),
+                  })
+            }
           />
         ))}
       </div>

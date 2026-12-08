@@ -56,6 +56,10 @@ export interface VaultBalance {
   balanceTokens: number;
   activeHolds: number;
   availableTokens: number;
+  /** Soft monthly cap in tokens; 0 = unlimited. */
+  monthlyQuota: number;
+  /** Billed tokens used in the current calendar month. */
+  monthUsed: number;
 }
 
 /**

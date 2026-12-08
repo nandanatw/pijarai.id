@@ -32,12 +32,29 @@ export class AdminOverviewController {
       _sum: { billedTokens: true, promptTokens: true, completionTokens: true },
       _count: true,
     });
+    // Upstream reference cost per 1,000,000 tokens (WeizeRouter public rates).
+    const REFERENCE_IDR_PER_MILLION: Record<string, number> = { REGULAR: 25, PREMIUM: 29 };
+    const tokensByTier = await this.prisma.usageRecord.groupBy({
+      by: ["tier"],
+      where: { status: "SETTLED", createdAt: { gte: usageSince } },
+      _sum: { promptTokens: true, completionTokens: true },
+    });
+    let upstreamCostIdr = 0;
+    const tierTokens = tokensByTier.map((g) => {
+      const tokens = (g._sum.promptTokens ?? 0) + (g._sum.completionTokens ?? 0);
+      const rate = REFERENCE_IDR_PER_MILLION[g.tier] ?? 0;
+      const cost = (tokens / 1_000_000) * rate;
+      upstreamCostIdr += cost;
+      return { tier: g.tier, tokens, referenceRateIdrPerMillion: rate, upstreamCostIdr: Math.round(cost) };
+    });
+    const grossRevenueIdr = depositsPaid._sum.priceIdr ?? 0;
+
     const diskUsage = await this.disk.usage();
     return {
       customers: { total: customers, active: activeCustomers },
       revenue: {
         paidDeposits: depositsPaid._count,
-        grossIdr: depositsPaid._sum.priceIdr ?? 0,
+        grossIdr: grossRevenueIdr,
       },
       models: { enabled: models },
       usage: {
@@ -45,6 +62,15 @@ export class AdminOverviewController {
         billedTokens: Number(usage._sum.billedTokens ?? 0n),
         promptTokens: usage._sum.promptTokens ?? 0,
         completionTokens: usage._sum.completionTokens ?? 0,
+      },
+      // Upstream cost (estimated from reference rates) and gross margin.
+      economics: {
+        windowDays: 30,
+        tierTokens,
+        upstreamCostIdr: Math.round(upstreamCostIdr),
+        grossRevenueIdr,
+        grossMarginIdr: Math.round(grossRevenueIdr - upstreamCostIdr),
+        note: "Upstream cost diperkirakan dari tarif acuan Rp25/Rp29 per 1JT token; verifikasi dengan panel WeizeRouter.",
       },
       disk: diskUsage
         ? {

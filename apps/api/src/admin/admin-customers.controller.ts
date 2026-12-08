@@ -27,6 +27,15 @@ class SetStatusDto {
   status!: CustomerStatus;
 }
 
+class SetQuotaDto {
+  @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
+  tier!: TokenTier;
+
+  @IsInt()
+  @Min(0)
+  monthlyQuota!: number;
+}
+
 class RefundDto {
   @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
   tier!: TokenTier;
@@ -66,6 +75,49 @@ export class AdminCustomersController {
     return { ok: true, nrKeyId: result.nrKeyId };
   }
 
+  /** Set the optional monthly token quota for a customer's vault (0 = unlimited). */
+  @Patch(":id/quota")
+  async setQuota(
+    @CurrentUser() admin: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: SetQuotaDto,
+  ) {
+    const vault = await this.prisma.tokenVault.findUnique({
+      where: { customerId_tier: { customerId: id, tier: dto.tier } },
+    });
+    if (!vault) throw new NotFoundException("Vault not found");
+    await this.prisma.tokenVault.update({
+      where: { id: vault.id },
+      data: { monthlyTokenQuota: BigInt(dto.monthlyQuota) },
+    });
+    await this.audit.record({
+      actorType: "ADMIN",
+      actorId: admin.id,
+      action: "CUSTOMER_SET_QUOTA",
+      entity: "TokenVault",
+      entityId: vault.id,
+      after: { tier: dto.tier, monthlyQuota: dto.monthlyQuota },
+    });
+    return { ok: true };
+  }
+
+  /** Reset upstream access: rotate the customer's mirror 9Router key. */
+  @Post(":id/reset-access")
+  async resetAccess(@CurrentUser() admin: AuthUser, @Param("id") id: string) {
+    const customer = await this.prisma.customer.findUnique({ where: { id } });
+    if (!customer) throw new NotFoundException("Customer not found");
+    const result = await this.keys.resetMirrorKey(id);
+    await this.audit.record({
+      actorType: "ADMIN",
+      actorId: admin.id,
+      action: "CUSTOMER_RESET_ACCESS",
+      entity: "NineRouterKey",
+      entityId: id,
+      after: { nrKeyId: result.nrKeyId },
+    });
+    return { ok: true, nrKeyId: result.nrKeyId };
+  }
+
   @Get(":id")
   async detail(@Param("id") id: string) {
     const customer = await this.prisma.customer.findUnique({
@@ -81,7 +133,11 @@ export class AdminCustomersController {
       status: customer.status,
       emailVerified: customer.emailVerified,
       createdAt: customer.createdAt.toISOString(),
-      balances: customer.vaults.map((v) => ({ tier: v.tier, balanceTokens: Number(v.balanceTokens) })),
+      balances: customer.vaults.map((v) => ({
+        tier: v.tier,
+        balanceTokens: Number(v.balanceTokens),
+        monthlyQuota: Number(v.monthlyTokenQuota),
+      })),
       apiKeys: customer.apiKeys.map((k) => ({
         id: k.id,
         prefix: k.prefix,

@@ -150,8 +150,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
-  wallet: () => request<{ balances: Array<{ tier: string; balanceTokens: number; activeHolds: number; availableTokens: number }> }>("/me/wallet"),
+  wallet: () =>
+    request<{
+      balances: Array<{
+        tier: string;
+        balanceTokens: number;
+        activeHolds: number;
+        availableTokens: number;
+        monthlyQuota: number;
+        monthUsed: number;
+      }>;
+    }>("/me/wallet"),
   usageOverview: () => request<{ totals: unknown; byModel: unknown[]; byTier: unknown[] }>("/me/usage/overview"),
+  usageDaily: (days = 30) =>
+    request<
+      Array<{ date: string; billedTokens: number; requests: number; regular: number; premium: number }>
+    >(`/me/usage/daily?days=${days}`),
+  usageExportUrl: () => `${BASE}/me/usage/export.csv`,
   usage: (page = 1) => request<{ items: unknown[]; total: number }>(`/me/usage?page=${page}`),
   packages: () => request<Array<{ id: string; label: string; tier: string; tokens: number; priceIdr: number }>>("/me/packages"),
   deposits: () => request<Array<unknown>>("/me/deposits"),
@@ -234,14 +249,21 @@ export const api = {
         name: string;
         status: string;
         emailVerified: boolean;
-        balances: Array<{ tier: string; balanceTokens: number }>;
+        balances: Array<{ tier: string; balanceTokens: number; monthlyQuota: number }>;
         apiKeys: Array<{ id: string; prefix: string; last4: string; name: string; status: string }>;
         hasMirrorKey: boolean;
       }>(`/admin/customers/${id}`),
     setCustomerStatus: (id: string, status: string) =>
       request(`/admin/customers/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    setQuota: (id: string, tier: string, monthlyQuota: number) =>
+      request(`/admin/customers/${id}/quota`, {
+        method: "PATCH",
+        body: JSON.stringify({ tier, monthlyQuota }),
+      }),
     provisionMirrorKey: (id: string) =>
       request<{ ok: boolean; nrKeyId: string }>(`/admin/customers/${id}/provision-key`, { method: "POST" }),
+    resetAccess: (id: string) =>
+      request<{ ok: boolean; nrKeyId: string }>(`/admin/customers/${id}/reset-access`, { method: "POST" }),
     deleteCustomer: (id: string) => request(`/admin/customers/${id}`, { method: "DELETE" }),
     refund: (id: string, tier: string, tokens: number, reason: string) =>
       request(`/admin/customers/${id}/refund`, {

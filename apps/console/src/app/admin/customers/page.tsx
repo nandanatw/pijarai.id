@@ -41,7 +41,7 @@ interface Detail {
   name: string;
   status: string;
   emailVerified: boolean;
-  balances: Array<{ tier: string; balanceTokens: number }>;
+  balances: Array<{ tier: string; balanceTokens: number; monthlyQuota: number }>;
   apiKeys: Array<{ id: string; prefix: string; last4: string; name: string; status: string }>;
   hasMirrorKey: boolean;
 }
@@ -53,6 +53,7 @@ export default function AdminCustomersPage() {
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [refund, setRefund] = useState({ tier: "REGULAR", tokens: "", reason: "" });
+  const [quota, setQuotaForm] = useState({ tier: "REGULAR", tokens: "" });
   const [busy, setBusy] = useState(false);
 
   async function refresh() {
@@ -118,6 +119,34 @@ export default function AdminCustomersPage() {
     setBusy(true);
     try {
       await api.admin.provisionMirrorKey(detail.id);
+      await open(detail.id);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doSetQuota() {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      await api.admin.setQuota(detail.id, quota.tier, Number(quota.tokens));
+      setQuotaForm({ tier: "REGULAR", tokens: "" });
+      await open(detail.id);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetAccess() {
+    if (!detail) return;
+    if (!window.confirm(t("adminCustomers.resetConfirm"))) return;
+    setBusy(true);
+    try {
+      await api.admin.resetAccess(detail.id);
       await open(detail.id);
     } catch (e) {
       setError((e as Error).message);
@@ -237,6 +266,19 @@ export default function AdminCustomersPage() {
                     </button>
                   </>
                 )}
+                {detail.hasMirrorKey && (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      className="text-destructive underline-offset-4 hover:underline disabled:opacity-50"
+                      onClick={resetAccess}
+                      disabled={busy}
+                    >
+                      {t("adminCustomers.resetAccess")}
+                    </button>
+                  </>
+                )}
               </p>
 
               <div className="grid grid-cols-2 gap-3">
@@ -244,8 +286,35 @@ export default function AdminCustomersPage() {
                   <div key={b.tier} className="rounded-lg border border-border bg-secondary/40 p-3">
                     <div className="text-xs uppercase tracking-wide text-muted-foreground">{b.tier}</div>
                     <div className="text-lg font-semibold tabular-nums">{b.balanceTokens.toLocaleString("id-ID")}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {t("adminCustomers.quotaLabel")}: {b.monthlyQuota > 0 ? b.monthlyQuota.toLocaleString("id-ID") : t("adminCustomers.quotaUnlimited")}
+                    </div>
                   </div>
                 ))}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <h4 className="text-sm font-medium">{t("adminCustomers.quotaTitle")}</h4>
+                <div className="flex gap-2">
+                  <select
+                    value={quota.tier}
+                    onChange={(e) => setQuotaForm({ ...quota, tier: e.target.value })}
+                    className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm"
+                  >
+                    <option value="REGULAR">REGULAR</option>
+                    <option value="PREMIUM">PREMIUM</option>
+                  </select>
+                  <Input
+                    placeholder={t("adminCustomers.quotaPlaceholder")}
+                    inputMode="numeric"
+                    value={quota.tokens}
+                    onChange={(e) => setQuotaForm({ ...quota, tokens: e.target.value })}
+                    className="flex-1"
+                  />
+                  <Button variant="outline" onClick={doSetQuota} disabled={busy || quota.tokens === ""}>
+                    {t("adminCustomers.quotaSave")}
+                  </Button>
+                </div>
               </div>
 
               <div className="flex flex-col gap-2">
