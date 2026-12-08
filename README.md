@@ -32,6 +32,12 @@ bash scripts/init-env.sh     # generate .env otomatis (catat password admin)
 bash scripts/deploy.sh       # build + migrate + seed + up semua service
 ```
 
+### Auto-deploy (opsional)
+
+Setiap push ke `main` yang lolos CI otomatis ter-deploy ke VPS via GitHub
+Actions. Isi kredensial VPS sekali di GitHub Secrets — lihat
+**[docs/AUTO-DEPLOY.md](./docs/AUTO-DEPLOY.md)**.
+
 ## Quick start (development)
 
 ```bash

@@ -1,0 +1,83 @@
+name: Deploy
+
+# Auto-deploy: after the "CI" workflow succeeds on main, SSH to the VPS and run
+# the production deploy. Credentials live only in GitHub Secrets (never in code):
+#   VPS_HOST, VPS_USER, VPS_PORT (optional), VPS_DEPLOY_PATH (optional),
+#   and EITHER VPS_SSH_KEY (recommended) OR VPS_PASSWORD.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit SHA to deploy (default: current main)"
+        required: false
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Only on a successful CI run for main, or a manual dispatch.
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout the verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
+
+      - name: Resolve target SHA
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Configure SSH auth
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          if [ -n "${VPS_SSH_KEY:-}" ]; then
+            printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+            chmod 600 ~/.ssh/id_deploy
+            echo "SSH_MODE=key" >> "$GITHUB_ENV"
+          elif [ -n "${VPS_PASSWORD:-}" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+            echo "SSH_MODE=password" >> "$GITHUB_ENV"
+          else
+            echo "::error::Set the VPS_SSH_KEY or VPS_PASSWORD repository secret first."
+            exit 1
+          fi
+
+      - name: Deploy over SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
+          VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+          TARGET_SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?VPS_HOST secret is required}"
+          : "${VPS_USER:?VPS_USER secret is required}"
+          PORT="${VPS_PORT:-22}"
+          DEPLOY_PATH="${VPS_DEPLOY_PATH:-/root/pijarai.id}"
+          SSH_COMMON="-p ${PORT} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+          REMOTE_CMD="bash -s -- '${DEPLOY_PATH}' '${TARGET_SHA}'"
+
+          if [ "${SSH_MODE}" = "key" ]; then
+            ssh -i ~/.ssh/id_deploy ${SSH_COMMON} "${VPS_USER}@${VPS_HOST}" "${REMOTE_CMD}" \
+              < scripts/remote-deploy.sh
+          else
+            sshpass -p "${VPS_PASSWORD}" ssh ${SSH_COMMON} "${VPS_USER}@${VPS_HOST}" "${REMOTE_CMD}" \
+              < scripts/remote-deploy.sh
+          fi
