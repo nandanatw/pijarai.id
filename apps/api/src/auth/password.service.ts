@@ -95,6 +95,10 @@ export class PasswordService {
   async change(customerId: string, currentPassword: string, newPassword: string): Promise<{ ok: true }> {
     const customer = await this.prisma.customer.findUnique({ where: { id: customerId } });
     if (!customer) throw new BadRequestException("Akun tidak ditemukan");
+    // Google-only accounts have no current password to verify.
+    if (!customer.passwordHash) {
+      throw new BadRequestException("Akun ini masuk lewat Google. Atur kata sandi lewat reset password.");
+    }
     const ok = await this.auth.verifyPassword(customer.passwordHash, currentPassword);
     if (!ok) throw new BadRequestException("Kata sandi saat ini salah");
 

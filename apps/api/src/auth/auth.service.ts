@@ -27,7 +27,10 @@ export class AuthService {
 
   async validateCredentials(email: string, password: string): Promise<AuthUser> {
     const customer = await this.prisma.customer.findUnique({ where: { email } });
-    if (!customer) throw new UnauthorizedException("Invalid credentials");
+    if (!customer || !customer.passwordHash) {
+      // No password (Google-only account) → same generic error, no info leak.
+      throw new UnauthorizedException("Invalid credentials");
+    }
     const ok = await this.verifyPassword(customer.passwordHash, password);
     if (!ok) throw new UnauthorizedException("Invalid credentials");
     if (customer.status !== CustomerStatus.ACTIVE) {

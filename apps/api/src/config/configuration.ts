@@ -57,6 +57,12 @@ export interface AppConfig {
     /** Trust the first proxy hop for client IP (set false when directly exposed). */
     trustProxy: boolean;
   };
+  google: {
+    enabled: boolean;
+    clientId?: string;
+    clientSecret?: string;
+    redirectUri?: string;
+  };
 }
 
 function req(name: string, fallback?: string): string {
@@ -183,6 +189,14 @@ export function loadConfig(): AppConfig {
         return origins;
       })(),
       trustProxy: (process.env.TRUST_PROXY ?? "true") === "true",
+    },
+    google: {
+      enabled: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+      clientId: process.env.GOOGLE_CLIENT_ID || undefined,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET || undefined,
+      redirectUri:
+        process.env.GOOGLE_REDIRECT_URI ||
+        `${process.env.API_BASE_URL ?? "http://localhost:3001"}/auth/google/callback`,
     },
   };
 }

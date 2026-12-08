@@ -114,7 +114,10 @@ enum WebhookProcessStatus {
 model Customer {
   id           String         @id @default(cuid())
   email        String         @unique
-  passwordHash String
+  /// Null for accounts created via Google sign-in (no local password).
+  passwordHash String?
+  /// Google "sub" (stable user id) when the account is linked to Google.
+  googleId     String?        @unique
   name         String
   role         CustomerRole   @default(CUSTOMER)
   status       CustomerStatus @default(ACTIVE)

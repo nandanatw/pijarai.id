@@ -102,6 +102,8 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
 
 export const api = {
   base: BASE,
+  /** Public URL that starts the Google OAuth flow (redirect the browser here). */
+  googleAuthUrl: () => `${BASE}/auth/google`,
   /** Authenticated fetch with the session token attached (used for SSE). */
   authFetch: (path: string, init: RequestInit = {}) => {
     const headers: Record<string, string> = { ...((init.headers as Record<string, string>) ?? {}) };
@@ -251,6 +253,46 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ tier, tokens, direction, reason }),
       }),
+    ledger: (page = 1, filter: { tier?: string; type?: string; customerId?: string } = {}) => {
+      const qs = new URLSearchParams({ page: String(page) });
+      if (filter.tier) qs.set("tier", filter.tier);
+      if (filter.type) qs.set("type", filter.type);
+      if (filter.customerId) qs.set("customerId", filter.customerId);
+      return request<{
+        items: Array<{
+          id: string;
+          customerEmail: string;
+          tier: string;
+          type: string;
+          tokens: number;
+          balanceAfter: number;
+          refType: string | null;
+          actorType: string;
+          reason: string | null;
+          createdAt: string;
+        }>;
+        total: number;
+      }>(`/admin/finance/ledger?${qs.toString()}`);
+    },
+    deposits: (page = 1, status = "") => {
+      const qs = new URLSearchParams({ page: String(page) });
+      if (status) qs.set("status", status);
+      return request<{
+        items: Array<{
+          id: string;
+          customerEmail: string;
+          label: string;
+          tier: string;
+          priceIdr: number;
+          tokens: number;
+          status: string;
+          createdAt: string;
+          paidAt: string | null;
+        }>;
+        total: number;
+        summary: { paidCount: number; paidIdr: number };
+      }>(`/admin/finance/deposits?${qs.toString()}`);
+    },
     packages: () =>
       request<Array<{ id: string; label: string; tier: string; tokens: number; priceIdr: number; active: boolean }>>(
         "/admin/packages",
