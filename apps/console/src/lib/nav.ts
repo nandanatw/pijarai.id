@@ -12,6 +12,7 @@ import {
   Scale,
   ScrollText,
   Sparkles,
+  UserCircle,
   Users,
   Wallet,
 } from "lucide-react";
@@ -32,6 +33,7 @@ export const CUSTOMER_NAV: NavItem[] = [
   { href: "/dashboard/invoices", labelKey: "nav.invoices", icon: FileText },
   { href: "/dashboard/tickets", labelKey: "nav.support", icon: LifeBuoy },
   { href: "/dashboard/playground", labelKey: "nav.playground", icon: Sparkles },
+  { href: "/dashboard/account", labelKey: "nav.account", icon: UserCircle },
 ];
 
 /** Admin navigation. */

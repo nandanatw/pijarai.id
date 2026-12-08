@@ -141,9 +141,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="ml-auto flex items-center gap-2">
             {user ? (
               <div className="flex items-center gap-2">
-                <span className="hidden max-w-[180px] truncate text-sm text-muted-foreground sm:inline">
+                <Link
+                  href="/dashboard/account"
+                  className="hidden max-w-[180px] truncate text-sm text-muted-foreground hover:text-foreground sm:inline"
+                  title={t("nav.account")}
+                >
                   {user.email}
-                </span>
+                </Link>
                 <Button variant="ghost" size="sm" onClick={handleLogout}>
                   <LogOut className="size-4" />
                   <span className="hidden sm:inline">{t("nav.logout")}</span>
