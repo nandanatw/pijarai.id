@@ -309,6 +309,28 @@ export const api = {
         "/admin/backups",
       ),
     runBackup: () => request<{ queued: boolean }>("/admin/backups/run", { method: "POST" }),
+    upstreamQuota: () =>
+      request<
+        Array<{
+          tier: string;
+          balanceTokens: number;
+          thresholdTokens: number;
+          consumedSinceCheck: number;
+          remainingTokens: number;
+          exhausted: boolean;
+          exhaustedAt: string | null;
+          note: string | null;
+          checkedAt: string;
+        }>
+      >("/admin/upstream-quota"),
+    setUpstreamBalance: (body: {
+      tier: string;
+      balanceTokens: number;
+      thresholdTokens?: number;
+      note?: string;
+    }) => request("/admin/upstream-quota", { method: "POST", body: JSON.stringify(body) }),
+    recoverUpstream: (tier: string) =>
+      request(`/admin/upstream-quota/${tier}/recover`, { method: "POST" }),
     reconciliation: () =>
       request<
         Array<{ id: string; startedAt: string; finishedAt: string | null; status: string; diffCount: number }>

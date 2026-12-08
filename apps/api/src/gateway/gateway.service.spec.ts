@@ -3,7 +3,7 @@ import { ESTIMATION_BUFFER_TOKENS } from "@pijarai/upstream";
 import { NotFoundException } from "@nestjs/common";
 
 describe("GatewayService estimates", () => {
-  const service = new GatewayService({} as never, {} as never);
+  const service = new GatewayService({} as never, {} as never, {} as never);
 
   it("includes the estimation buffer in the hold so it covers the fallback settle", () => {
     const body = { model: "mimo-7b", messages: [{ role: "user", content: "hi" }] };
@@ -33,7 +33,7 @@ describe("GatewayService estimates", () => {
   describe("resolveModel", () => {
     function withModel(model: { enabled: boolean } | null) {
       const prisma = { model: { findUnique: jest.fn(async () => model) } };
-      return new GatewayService(prisma as never, {} as never);
+      return new GatewayService(prisma as never, {} as never, {} as never);
     }
 
     it("returns 404 for an unknown model id", async () => {

@@ -197,6 +197,7 @@ const id: Dict = {
   "admin.nav.finance": "Finance",
   "admin.nav.models": "Models",
   "admin.nav.providers": "Providers",
+  "admin.nav.upstreamQuota": "Kuota Upstream",
   "admin.nav.reconciliation": "Reconciliation",
   "admin.nav.support": "Support",
   "admin.nav.backups": "Backups",
@@ -300,6 +301,30 @@ const id: Dict = {
   "adminProviders.manageModels": "Kelola dan sinkronkan model",
   "adminProviders.savedAll": "Konfigurasi tersimpan dan kedua tier terdaftar di 9Router. Sinkronkan model di halaman Models.",
   "adminProviders.savedPartial": "Konfigurasi tersimpan, tetapi belum semua tier terdaftar. {errors}",
+
+  // ── Admin: upstream quota ────────────────────────────────
+  "adminQuota.title": "Kuota Upstream",
+  "adminQuota.subtitle":
+    "WeizeRouter tidak menyediakan API saldo. Catat saldo dari panel WeizeRouter di sini; PijarAI menghitung pemakaian dan menandai tier habis otomatis saat upstream membalas 402.",
+  "adminQuota.exhausted": "Tier {tier} HABIS — model tier ini ditolak sampai dipulihkan.",
+  "adminQuota.col.tier": "Vault",
+  "adminQuota.col.balance": "Saldo dicatat",
+  "adminQuota.col.consumed": "Terpakai sejak cek",
+  "adminQuota.col.remaining": "Sisa",
+  "adminQuota.col.threshold": "Ambang",
+  "adminQuota.col.status": "Status",
+  "adminQuota.col.checked": "Dicek",
+  "adminQuota.status.ok": "Tersedia",
+  "adminQuota.status.exhausted": "Habis",
+  "adminQuota.status.low": "Menipis",
+  "adminQuota.form.title": "Catat saldo baru",
+  "adminQuota.form.balance": "Saldo (token)",
+  "adminQuota.form.threshold": "Ambang peringatan (token)",
+  "adminQuota.form.note": "Catatan (opsional)",
+  "adminQuota.form.save": "Simpan saldo",
+  "adminQuota.form.saved": "Saldo tersimpan.",
+  "adminQuota.recover": "Tandai pulih",
+  "adminQuota.recovered": "Tier {tier} ditandai pulih.",
 
   // ── Admin: reconciliation ────────────────────────────────
   "adminReconciliation.title": "Reconciliation",

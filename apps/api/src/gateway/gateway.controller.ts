@@ -85,6 +85,39 @@ export class GatewayController {
     return vault;
   }
 
+  /**
+   * Turn an upstream failure into a client error. A 402 (insufficient upstream
+   * balance) marks the tier exhausted and returns 503 (capacity), so we stop
+   * selling a tier the upstream can no longer serve; anything else is a 502.
+   */
+  private async sendUpstreamError(
+    reply: FastifyReply,
+    error: unknown,
+    tier: TokenTier,
+    label?: string,
+  ): Promise<void> {
+    if (reply.sent) return;
+    if ((error as { status?: number }).status === 402) {
+      await this.gateway
+        .handleUpstreamError(error, tier)
+        .catch(() => undefined);
+      reply.status(503).send({
+        error: {
+          message: `Kapasitas upstream untuk tier ${tier} sedang tidak tersedia. Coba lagi nanti.`,
+          type: "upstream_capacity",
+          code: "upstream_capacity",
+        },
+      });
+      return;
+    }
+    reply.status(502).send({
+      error: {
+        message: (error as Error).message,
+        type: label ? `upstream_error:${label}` : "upstream_error",
+      },
+    });
+  }
+
   @Public()
   @Get("models")
   async models() {
@@ -132,6 +165,7 @@ export class GatewayController {
 
     const auth = await this.gateway.authenticateSession(user);
     const model = await this.gateway.resolveModel(body.model);
+    await this.gateway.assertTierAvailable(model.tier);
     const vault = await this.vaultFor(auth.customer.id, model.tier);
     const requestId = `req_${randomUUID()}`;
     const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
@@ -179,9 +213,7 @@ export class GatewayController {
       await this.prisma.usageRecord
         .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
         .catch(() => undefined);
-      if (!reply.sent) {
-        reply.status(502).send({ error: { message: (error as Error).message, type: "upstream_error" } });
-      }
+      await this.sendUpstreamError(reply, error, model.tier);
     }
   }
 
@@ -207,6 +239,7 @@ export class GatewayController {
     const rawKey = this.extractBearer(request);
     const auth = await this.gateway.authenticate(rawKey);
     const model = await this.gateway.resolveModel(body.model);
+    await this.gateway.assertTierAvailable(model.tier);
     const vault = await this.vaultFor(auth.customer.id, model.tier);
     const requestId = `req_${randomUUID()}`;
 
@@ -273,14 +306,7 @@ export class GatewayController {
         where: { requestId },
         data: { status: "FAILED", latencyMs: Date.now() - startedAt },
       }).catch(() => undefined);
-      if (!reply.sent) {
-        reply.status(502).send({
-          error: {
-            message: (error as Error).message,
-            type: "upstream_error",
-          },
-        });
-      }
+      await this.sendUpstreamError(reply, error, model.tier);
     }
   }
 
@@ -352,9 +378,7 @@ export class GatewayController {
       await this.prisma.usageRecord
         .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
         .catch(() => undefined);
-      if (!reply.sent) {
-        reply.status(502).send({ error: { message: (error as Error).message, type: "upstream_error" } });
-      }
+      await this.sendUpstreamError(reply, error, model.tier);
       return;
     }
 
@@ -483,6 +507,7 @@ export class GatewayController {
     const rawKey = this.extractBearer(request);
     const auth = await this.gateway.authenticate(rawKey);
     const model = await this.gateway.resolveModel(String(body.model));
+    await this.gateway.assertTierAvailable(model.tier);
     const vault = await this.vaultFor(auth.customer.id, model.tier);
     const requestId = `req_${randomUUID()}`;
 
@@ -557,11 +582,7 @@ export class GatewayController {
           data: { status: "FAILED", latencyMs: Date.now() - startedAt },
         })
         .catch(() => undefined);
-      if (!reply.sent) {
-        reply.status(502).send({
-          error: { message: (error as Error).message, type: `upstream_error:${label}` },
-        });
-      }
+      await this.sendUpstreamError(reply, error, model.tier, label);
     }
   }
 
@@ -601,11 +622,7 @@ export class GatewayController {
       await this.prisma.usageRecord
         .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
         .catch(() => undefined);
-      if (!reply.sent) {
-        reply
-          .status(502)
-          .send({ error: { message: (error as Error).message, type: `upstream_error:${label}` } });
-      }
+      await this.sendUpstreamError(reply, error, model.tier, label);
       return;
     }
 

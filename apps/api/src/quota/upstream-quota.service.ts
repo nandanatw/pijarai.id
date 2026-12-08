@@ -1,0 +1,164 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { TokenTier } from "@pijarai/types";
+import { PrismaService } from "../prisma";
+import { MailService } from "../mail/mail.service";
+
+export interface UpstreamQuotaView {
+  tier: TokenTier;
+  balanceTokens: number;
+  thresholdTokens: number;
+  /** Tokens consumed from PijarAI usage since the last manual `checkedAt`. */
+  consumedSinceCheck: number;
+  /** balanceTokens - consumedSinceCheck (never below zero). */
+  remainingTokens: number;
+  exhausted: boolean;
+  exhaustedAt: string | null;
+  note: string | null;
+  checkedAt: string;
+}
+
+/**
+ * Tracks upstream (WeizeRouter) token quota per vault. WeizeRouter exposes no
+ * public balance API, so an admin records the balance manually; consumption is
+ * derived from our own settled UsageRecord rows. The `exhausted` flag is also
+ * set automatically when the upstream returns HTTP 402.
+ */
+@Injectable()
+export class UpstreamQuotaService {
+  private readonly logger = new Logger(UpstreamQuotaService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly mail: MailService,
+  ) {}
+
+  private async ensureRow(tier: TokenTier) {
+    const existing = await this.prisma.upstreamBalance.findUnique({ where: { tier } });
+    if (existing) return existing;
+    return this.prisma.upstreamBalance.create({ data: { tier } });
+  }
+
+  /** True when the tier is currently blocked for selling (upstream out of quota). */
+  async isExhausted(tier: TokenTier): Promise<boolean> {
+    const row = await this.prisma.upstreamBalance.findUnique({ where: { tier } });
+    return Boolean(row?.exhausted);
+  }
+
+  async list(): Promise<UpstreamQuotaView[]> {
+    const views: UpstreamQuotaView[] = [];
+    for (const tier of [TokenTier.REGULAR, TokenTier.PREMIUM]) {
+      views.push(await this.view(tier));
+    }
+    return views;
+  }
+
+  async view(tier: TokenTier): Promise<UpstreamQuotaView> {
+    const row = await this.ensureRow(tier);
+    const consumed = await this.consumedSince(tier, row.checkedAt);
+    const remaining = Number(row.balanceTokens) - consumed;
+    return {
+      tier,
+      balanceTokens: Number(row.balanceTokens),
+      thresholdTokens: Number(row.thresholdTokens),
+      consumedSinceCheck: consumed,
+      remainingTokens: Math.max(remaining, 0),
+      exhausted: row.exhausted,
+      exhaustedAt: row.exhaustedAt?.toISOString() ?? null,
+      note: row.note,
+      checkedAt: row.checkedAt.toISOString(),
+    };
+  }
+
+  /** Sum billed tokens for the tier from settled usage after `since`. */
+  private async consumedSince(tier: TokenTier, since: Date): Promise<number> {
+    const agg = await this.prisma.usageRecord.aggregate({
+      where: { tier, status: "SETTLED", settled: true, createdAt: { gte: since } },
+      _sum: { billedTokens: true },
+    });
+    return Number(agg._sum.billedTokens ?? 0n);
+  }
+
+  /** Admin sets the balance observed in the WeizeRouter panel (resets the counter). */
+  async setBalance(input: {
+    tier: TokenTier;
+    balanceTokens: number;
+    thresholdTokens?: number;
+    note?: string;
+  }) {
+    await this.ensureRow(input.tier);
+    const updated = await this.prisma.upstreamBalance.update({
+      where: { tier: input.tier },
+      data: {
+        balanceTokens: BigInt(Math.max(Math.trunc(input.balanceTokens), 0)),
+        ...(input.thresholdTokens !== undefined
+          ? { thresholdTokens: BigInt(Math.max(Math.trunc(input.thresholdTokens), 0)) }
+          : {}),
+        ...(input.note !== undefined ? { note: input.note } : {}),
+        checkedAt: new Date(),
+        // A fresh manual reading clears a previous auto-exhaustion.
+        exhausted: false,
+        exhaustedAt: null,
+      },
+    });
+    return this.view(updated.tier as TokenTier);
+  }
+
+  async setThreshold(tier: TokenTier, thresholdTokens: number) {
+    await this.ensureRow(tier);
+    await this.prisma.upstreamBalance.update({
+      where: { tier },
+      data: { thresholdTokens: BigInt(Math.max(Math.trunc(thresholdTokens), 0)) },
+    });
+    return this.view(tier);
+  }
+
+  /**
+   * Mark a tier exhausted (called when the upstream returns HTTP 402). Sends an
+   * alert email once per transition; idempotent while already exhausted.
+   */
+  async markExhausted(tier: TokenTier, reason: string): Promise<void> {
+    const row = await this.ensureRow(tier);
+    if (row.exhausted) return;
+    await this.prisma.upstreamBalance.update({
+      where: { tier },
+      data: { exhausted: true, exhaustedAt: new Date(), note: reason },
+    });
+    this.logger.error(`Upstream ${tier} marked exhausted: ${reason}`);
+    await this.alert(tier, reason);
+  }
+
+  /** Clear the exhaustion flag (admin confirms the upstream was topped up). */
+  async clearExhausted(tier: TokenTier) {
+    await this.ensureRow(tier);
+    await this.prisma.upstreamBalance.update({
+      where: { tier },
+      data: { exhausted: false, exhaustedAt: null },
+    });
+    return this.view(tier);
+  }
+
+  /** Emit a low-balance / exhausted alert to configured admin recipients. */
+  private async alert(tier: TokenTier, reason: string): Promise<void> {
+    const recipients = (process.env.ALERT_EMAIL_TO ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (recipients.length === 0) {
+      this.logger.warn(`No ALERT_EMAIL_TO configured; upstream ${tier} alert not emailed`);
+      return;
+    }
+    const subject = `[PijarAI] Kuota upstream ${tier} habis`;
+    const html = `<p>Kuota upstream WeizeRouter untuk vault <strong>${tier}</strong> ditandai habis.</p>
+<p>Alasan: ${escapeHtml(reason)}</p>
+<p>Model tier ${tier} otomatis ditolak sampai admin menambah saldo dan menandainya pulih di Console → Providers.</p>`;
+    for (const to of recipients) {
+      await this.mail.send({ to, subject, html }).catch(() => undefined);
+    }
+  }
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
+  );
+}

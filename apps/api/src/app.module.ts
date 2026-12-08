@@ -5,6 +5,7 @@ import { CommonModule } from "./common/common.module";
 import { MailModule } from "./mail/mail.module";
 import { MetricsModule } from "./metrics/metrics.module";
 import { PrismaModule } from "./prisma";
+import { UpstreamQuotaModule } from "./quota/upstream-quota.module";
 import { HealthModule } from "./health/health.module";
 import { UpstreamModule } from "./upstream/upstream.module";
 import { AuthModule } from "./auth/auth.module";
@@ -25,6 +26,7 @@ import { QueueModule } from "./jobs/queue.module";
     MailModule,
     MetricsModule,
     PrismaModule,
+    UpstreamQuotaModule,
     ScheduleModule.forRoot(),
     QueueModule,
     HealthModule,

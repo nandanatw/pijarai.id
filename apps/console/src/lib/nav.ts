@@ -41,6 +41,7 @@ export const ADMIN_NAV: NavItem[] = [
   { href: "/admin/finance", labelKey: "admin.nav.finance", icon: CreditCard },
   { href: "/admin/models", labelKey: "admin.nav.models", icon: Boxes },
   { href: "/admin/providers", labelKey: "admin.nav.providers", icon: Plug },
+  { href: "/admin/upstream-quota", labelKey: "admin.nav.upstreamQuota", icon: Gauge },
   { href: "/admin/reconciliation", labelKey: "admin.nav.reconciliation", icon: Scale },
   { href: "/admin/support", labelKey: "admin.nav.support", icon: LifeBuoy },
   { href: "/admin/backups", labelKey: "admin.nav.backups", icon: Archive },

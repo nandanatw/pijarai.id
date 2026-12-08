@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from "@nestjs/common";
 import {
   CustomerStatus,
   TokenTier,
@@ -9,7 +15,27 @@ import {
 import { ESTIMATION_BUFFER_TOKENS } from "@pijarai/upstream";
 import { PrismaService } from "../prisma";
 import { KeysService } from "../keys/keys.service";
+import { UpstreamQuotaService } from "../quota/upstream-quota.service";
 import { hashApiKey } from "../common/api-key.util";
+
+/**
+ * Thrown when the upstream reports insufficient balance (HTTP 402). The gateway
+ * turns this into a 503 to the customer and flags the tier as exhausted.
+ */
+export class UpstreamQuotaExhaustedError extends HttpException {
+  constructor(public readonly tier: TokenTier) {
+    super(
+      {
+        error: {
+          message: `Kapasitas upstream untuk tier ${tier} sedang tidak tersedia. Coba lagi nanti.`,
+          type: "upstream_capacity",
+          code: "upstream_capacity",
+        },
+      },
+      HttpStatus.SERVICE_UNAVAILABLE,
+    );
+  }
+}
 
 export interface AuthenticatedKey {
   /** Null for the session-authenticated Playground path (no API key). */
@@ -32,7 +58,34 @@ export class GatewayService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly keys: KeysService,
+    private readonly quota: UpstreamQuotaService,
   ) {}
+
+  /**
+   * Reject the request when the tier's upstream quota is known to be exhausted,
+   * so we fail fast instead of forwarding a request that will 402 upstream.
+   */
+  async assertTierAvailable(tier: TokenTier): Promise<void> {
+    if (await this.quota.isExhausted(tier)) {
+      throw new UpstreamQuotaExhaustedError(tier);
+    }
+  }
+
+  /**
+   * Inspect an upstream error; if it signals insufficient balance (HTTP 402),
+   * flag the tier exhausted (idempotent, sends an alert once) and rethrow as a
+   * typed capacity error. Other errors are rethrown unchanged.
+   */
+  async handleUpstreamError(error: unknown, tier: TokenTier): Promise<never> {
+    const status = (error as { status?: number }).status;
+    if (status === 402) {
+      await this.quota
+        .markExhausted(tier, `Upstream HTTP 402 insufficient balance (${new Date().toISOString()})`)
+        .catch(() => undefined);
+      throw new UpstreamQuotaExhaustedError(tier);
+    }
+    throw error;
+  }
 
   /** Validate a raw customer key and load the owning customer + mirror key. */
   async authenticate(rawKey: string): Promise<AuthenticatedKey> {

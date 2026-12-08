@@ -467,3 +467,23 @@ model ProviderConfig {
 
   @@unique([kind, tier])
 }
+
+// ── Upstream quota tracking ──────────────────────────────────
+
+/// Manually-maintained upstream (WeizeRouter) token balance per vault.
+/// WeizeRouter exposes no public balance API, so an admin records the balance
+/// shown in the provider panel; PijarAI then tracks consumption from UsageRecord
+/// to estimate the remaining quota. `exhausted` is also flipped automatically
+/// when the upstream returns HTTP 402 (insufficient balance).
+model UpstreamBalance {
+  id              String    @id @default(cuid())
+  tier            TokenTier @unique
+  balanceTokens   BigInt    @default(0)
+  thresholdTokens BigInt    @default(0)
+  exhausted       Boolean   @default(false)
+  exhaustedAt     DateTime?
+  note            String?
+  checkedAt       DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
