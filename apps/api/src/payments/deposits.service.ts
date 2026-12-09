@@ -201,6 +201,15 @@ export class DepositsService {
         where: { id: deposit.id },
         data: { status: event.status === "EXPIRED" ? DepositStatus.EXPIRED : DepositStatus.FAILED },
       });
+    } else {
+      // PENDING (or any status normalizeStatus mapped to PENDING) is NOT a
+      // terminal outcome. Tripay's eventId is the per-transaction `reference`,
+      // which is constant across status changes, so if we marked this event
+      // PROCESSED the dedupe guard above would reject the later genuine PAID
+      // callback and the customer would never be credited. Leave the event
+      // RECEIVED (the upsert above already reset it) so a PAID can still apply.
+      this.metrics.deposits.inc({ result: "pending" });
+      return { processed: false, reason: `status ${event.status}` };
     }
 
     await this.prisma.paymentWebhookEvent.update({
