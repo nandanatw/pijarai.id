@@ -81,6 +81,7 @@ export class NineRouterClient implements UpstreamProvider {
   ): Promise<Response> {
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      if (init.signal?.aborted) throw new Error(`${label} aborted (timeout)`);
       try {
         const response = await this.fetchImpl(url, init);
         if (response.ok) return response;
@@ -93,6 +94,11 @@ export class NineRouterClient implements UpstreamProvider {
         lastError = new UpstreamError(response.status, text);
       } catch (error) {
         if (error instanceof UpstreamError) throw error;
+        // An aborted fetch (caller timeout/cancel) must never be retried.
+        // AbortSignal.timeout rejects as TimeoutError; explicit abort as AbortError.
+        if (init.signal?.aborted || (error as Error)?.name === "AbortError" || (error as Error)?.name === "TimeoutError") {
+          throw new Error(`${label} aborted (timeout)`);
+        }
         // Network/timeout errors are retriable.
         lastError = error;
         if (attempt === this.maxRetries) throw error;

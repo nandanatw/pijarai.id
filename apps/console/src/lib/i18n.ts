@@ -345,6 +345,8 @@ const id: Dict = {
   "adminModels.tierConfirm": "Ubah tier {id} menjadi {tier}? Perubahan ini langsung memengaruhi tagihan model.",
   "adminModels.health": "Cek kesehatan model",
   "adminModels.healthChecking": "Memeriksa…",
+  "adminModels.healthProgress": "Progres",
+  "adminModels.healthNoKey": "Tidak ada mirror key — tidak bisa probe.",
   "adminModels.healthSummary": "OK {ok} · Revoked {revoked} · Auth error {auth_error} · Sibuk {busy} · Error {upstream_error} · Timeout {timeout}",
   "adminModels.healthEmpty": "Tidak ada model aktif untuk diperiksa.",
   "adminModels.col.health": "Kesehatan",

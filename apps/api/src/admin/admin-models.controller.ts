@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Patch, Post } from "@nestjs/common";
 import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, Min } from "class-validator";
 import { CustomerRole, TokenTier } from "@pijarai/types";
 import type { UpstreamProvider } from "@pijarai/upstream";
@@ -116,13 +116,18 @@ export class AdminModelsController {
   }
 
   /**
-   * Probe enabled models with one tiny request each and report which answer vs
-   * which are broken (grouped by error class). Optional `ids` limits the probe.
+   * Start a background catalog health probe and return immediately. Poll
+   * GET /admin/models/health for incremental progress.
    */
+  @Post("health")
+  async healthStart() {
+    return this.modelHealth.start();
+  }
+
+  /** Current state of the background health probe (progress + results so far). */
   @Get("health")
-  async health(@Query("ids") ids?: string) {
-    const idList = ids ? ids.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
-    return this.modelHealth.probe(idList);
+  healthStatus() {
+    return this.modelHealth.status();
   }
 
   /**

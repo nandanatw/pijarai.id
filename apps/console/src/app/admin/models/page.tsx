@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Activity, RefreshCw, Trash2 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, type HealthStatus } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -29,26 +29,6 @@ interface ModelRow {
   disabledByAdmin: boolean;
 }
 
-interface HealthResult {
-  results: Array<{
-    upstreamModelId: string;
-    tier: string;
-    status: string;
-    statusCode: number | null;
-    latencyMs: number;
-    detail?: string;
-  }>;
-  summary: {
-    ok: number;
-    revoked: number;
-    auth_error: number;
-    busy: number;
-    upstream_error: number;
-    timeout: number;
-    no_key: number;
-  };
-}
-
 function healthBadge(status: string): "success" | "warning" | "destructive" | "secondary" {
   if (status === "ok") return "success";
   if (status === "busy") return "warning";
@@ -62,8 +42,8 @@ export default function AdminModelsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [syncing, setSyncing] = useState(false);
-  const [health, setHealth] = useState<HealthResult | null>(null);
-  const [checkingHealth, setCheckingHealth] = useState(false);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   async function refresh() {
     setError("");
@@ -78,19 +58,42 @@ export default function AdminModelsPage() {
 
   useEffect(() => {
     void refresh();
+    // Resume live progress if a probe was started before this mount/reload.
+    api.admin
+      .modelHealthStatus()
+      .then((status) => {
+        setHealth(status);
+        if (status.running) poll();
+      })
+      .catch(() => undefined);
+    return () => {
+      if (pollTimer.current) clearTimeout(pollTimer.current);
+    };
   }, []);
+
+  // Poll the background probe while it is running.
+  function poll() {
+    if (pollTimer.current) clearTimeout(pollTimer.current);
+    pollTimer.current = setTimeout(async () => {
+      try {
+        const status = await api.admin.modelHealthStatus();
+        setHealth(status);
+        if (status.running) poll();
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    }, 1000);
+  }
 
   async function checkHealth() {
     setError("");
     setNotice("");
-    setCheckingHealth(true);
-    setHealth(null);
     try {
-      setHealth(await api.admin.modelHealth());
+      const status = await api.admin.modelHealthStart();
+      setHealth(status);
+      if (status.running) poll();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setCheckingHealth(false);
     }
   }
 
@@ -151,9 +154,9 @@ export default function AdminModelsPage() {
                 {t("adminModels.prune", { count: counts.prunable })}
               </Button>
             )}
-            <Button variant="outline" onClick={checkHealth} disabled={checkingHealth}>
+            <Button variant="outline" onClick={checkHealth} disabled={health?.running}>
               <Activity className="size-4" />
-              {checkingHealth ? t("adminModels.healthChecking") : t("adminModels.health")}
+              {health?.running ? t("adminModels.healthChecking") : t("adminModels.health")}
             </Button>
             <Button onClick={sync} disabled={syncing}>
               <RefreshCw className="size-4" />
@@ -184,11 +187,22 @@ export default function AdminModelsPage() {
       {health && (
         <Card>
           <CardContent className="flex flex-col gap-3">
-            <p className="text-sm text-muted-foreground">
-              {t("adminModels.healthSummary", health.summary)}
-            </p>
-            {health.results.length === 0 ? (
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted-foreground">
+                {t("adminModels.healthSummary", health.summary)}
+              </p>
+              <span className="text-xs text-muted-foreground">
+                {health.running
+                  ? `${t("adminModels.healthProgress")} ${health.completed}/${health.total}`
+                  : health.error
+                    ? t("adminModels.healthNoKey")
+                    : `${health.completed}/${health.total}`}
+              </span>
+            </div>
+            {health.total === 0 && !health.error ? (
               <p className="text-sm text-muted-foreground">{t("adminModels.healthEmpty")}</p>
+            ) : health.results.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("adminModels.healthChecking")}</p>
             ) : (
               <div className="max-h-72 overflow-y-auto rounded-md border border-border">
                 <Table>
