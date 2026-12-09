@@ -6,7 +6,7 @@
     "build": "nest build",
     "dev": "nest start --watch",
     "start": "node dist/main.js",
-    "staff:provision": "node dist/staff-provision.js",
+    "staff:provision": "node apps/api/dist/staff-provision.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src --config ../../eslint.config.mjs",
     "test": "jest",
