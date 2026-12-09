@@ -35,13 +35,14 @@ export class AdminModelsController {
 
   @Get()
   async list() {
-    const [models, enabled, disabled] = await Promise.all([
+    const [models, enabled, disabled, prunable] = await Promise.all([
       this.prisma.model.findMany({ orderBy: [{ enabled: "desc" }, { upstreamModelId: "asc" }] }),
       this.prisma.model.count({ where: { enabled: true } }),
       this.prisma.model.count({ where: { enabled: false } }),
+      this.prisma.model.count({ where: { enabled: false, disabledByAdmin: false } }),
     ]);
     return {
-      counts: { total: models.length, enabled, disabled },
+      counts: { total: models.length, enabled, disabled, prunable },
       models: models.map((m) => ({
         id: m.id,
         upstreamModelId: m.upstreamModelId,
@@ -52,6 +53,7 @@ export class AdminModelsController {
         contextWindow: m.contextWindow,
         maxOutput: m.maxOutput,
         enabled: m.enabled,
+        disabledByAdmin: m.disabledByAdmin,
         syncedAt: m.syncedAt.toISOString(),
       })),
     };
@@ -62,6 +64,10 @@ export class AdminModelsController {
   async sync() {
     const upstreamModels = await this.upstream.listModels();
     const ids = upstreamModels.map((m) => m.id);
+    // Never mass-disable the catalog from an empty/failed upstream response.
+    if (ids.length === 0) {
+      return { synced: 0, disabled: 0, skipped: true };
+    }
     let upserted = 0;
     for (const model of upstreamModels) {
       await this.prisma.model.upsert({
@@ -74,6 +80,8 @@ export class AdminModelsController {
           contextWindow: model.contextWindow ?? null,
           maxOutput: model.maxOutput ?? null,
           syncedAt: new Date(),
+          // `enabled`/`disabledByAdmin` are intentionally untouched so a
+          // deliberate admin disable is not undone by a sync.
         },
         create: {
           upstreamModelId: model.id,
@@ -90,9 +98,9 @@ export class AdminModelsController {
     }
     // Disable any model that is no longer offered upstream (e.g. stale seed
     // placeholders like `mimo-7b`), so the public catalog only exposes models
-    // the edge will actually accept.
+    // the edge will actually accept. Admin-disabled rows are left untouched.
     const disabled = await this.prisma.model.updateMany({
-      where: { upstreamModelId: { notIn: ids }, enabled: true },
+      where: { upstreamModelId: { notIn: ids }, enabled: true, disabledByAdmin: false },
       data: { enabled: false },
     });
     return { synced: upserted, disabled: disabled.count };
@@ -105,10 +113,16 @@ export class AdminModelsController {
     return { ok: true };
   }
 
-  /** Delete every disabled model row in one go (cleanup after a sync). */
+  /**
+   * Delete disabled model rows that were auto-disabled by a sync (stale upstream
+   * models). Rows an admin deliberately disabled are preserved, so a later sync
+   * cannot resurrect them enabled.
+   */
   @Post("prune-disabled")
   async pruneDisabled() {
-    const result = await this.prisma.model.deleteMany({ where: { enabled: false } });
+    const result = await this.prisma.model.deleteMany({
+      where: { enabled: false, disabledByAdmin: false },
+    });
     return { deleted: result.count };
   }
 
@@ -119,7 +133,9 @@ export class AdminModelsController {
       data: {
         ...(dto.tier ? { tier: dto.tier } : {}),
         ...(dto.multiplier !== undefined ? { multiplier: dto.multiplier } : {}),
-        ...(dto.enabled !== undefined ? { enabled: dto.enabled } : {}),
+        ...(dto.enabled !== undefined
+          ? { enabled: dto.enabled, disabledByAdmin: !dto.enabled }
+          : {}),
         ...(dto.displayName ? { displayName: dto.displayName } : {}),
       },
     });

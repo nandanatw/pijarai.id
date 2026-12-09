@@ -325,6 +325,9 @@ model Model {
   contextWindow   Int?
   maxOutput       Int?
   enabled         Boolean   @default(true)
+  /// True when an admin explicitly disabled this model. Sync never re-enables
+  /// it and prune never deletes it, so a deliberate disable survives a sync.
+  disabledByAdmin Boolean   @default(false)
   syncedAt        DateTime  @default(now())
 
   @@index([enabled, tier])
