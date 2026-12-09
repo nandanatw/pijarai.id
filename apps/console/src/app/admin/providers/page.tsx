@@ -2,16 +2,29 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { Activity, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { PageHeader, ErrorNote } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+
+interface ProviderConfig {
+  id: string;
+  kind: string;
+  tier: string | null;
+  status: string;
+  configured: boolean;
+}
 
 export default function AdminProvidersPage() {
   const [settings, setSettings] = useState<Awaited<ReturnType<typeof api.admin.providerSettings>> | null>(null);
+  const [configs, setConfigs] = useState<ProviderConfig[]>([]);
+  const [health, setHealth] = useState<{ ok: boolean; detail?: string } | null>(null);
+  const [checking, setChecking] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [routerAdminPassword, setRouterAdminPassword] = useState("");
@@ -31,10 +44,40 @@ export default function AdminProvidersPage() {
       .catch((e) => {
         if (active) setError((e as Error).message);
       });
+    api.admin
+      .providers()
+      .then((value) => {
+        if (active) setConfigs(value);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
   }, []);
+
+  async function checkHealth() {
+    setChecking(true);
+    setHealth(null);
+    try {
+      setHealth(await api.admin.providerHealth());
+    } catch {
+      setHealth({ ok: false });
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function removeConfig(config: ProviderConfig) {
+    const label = config.tier ? `${config.kind}:${config.tier}` : config.kind;
+    if (!window.confirm(t("adminProviders.deleteConfirm", { kind: config.kind, tier: config.tier ? ` ${config.tier}` : "" }))) return;
+    try {
+      await api.admin.deleteProvider(config.id);
+      setConfigs((prev) => prev.filter((c) => c.id !== config.id));
+      setNotice(`${label} ${t("common.deleted")}`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   async function connect(e: React.FormEvent) {
     e.preventDefault();
@@ -169,6 +212,51 @@ export default function AdminProvidersPage() {
               {t("adminProviders.manageModels")}
             </Link>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card className="max-w-2xl">
+        <CardHeader>
+          <CardTitle className="text-base">{t("adminProviders.listTitle")}</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <div className="flex items-center gap-3">
+            <Button variant="outline" onClick={checkHealth} disabled={checking}>
+              <Activity className="size-4" />
+              {checking ? t("adminProviders.healthChecking") : t("adminProviders.healthCheck")}
+            </Button>
+            {health && (
+              <Badge variant={health.ok ? "success" : "destructive"}>
+                {health.ok ? t("adminProviders.healthUp") : t("adminProviders.healthDown")}
+              </Badge>
+            )}
+          </div>
+
+          {configs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("adminProviders.listEmpty")}</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {configs.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between rounded-md border border-border bg-secondary/40 px-3 py-2 text-sm"
+                >
+                  <div className="flex items-center gap-2">
+                    <code className="text-xs">{c.kind}</code>
+                    {c.tier && <Badge variant="secondary">{c.tier}</Badge>}
+                    <span className="text-muted-foreground">{c.status}</span>
+                    <Badge variant={c.configured ? "success" : "warning"}>
+                      {c.configured ? t("common.active") : t("common.inactive")}
+                    </Badge>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => removeConfig(c)}>
+                    <Trash2 className="size-4 text-destructive" />
+                    {t("adminProviders.delete")}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

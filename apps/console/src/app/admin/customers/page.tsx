@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { api } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
@@ -55,6 +55,10 @@ export default function AdminCustomersPage() {
   const [refund, setRefund] = useState({ tier: "REGULAR", tokens: "", reason: "" });
   const [quota, setQuotaForm] = useState({ tier: "REGULAR", tokens: "" });
   const [busy, setBusy] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const [createForm, setCreateForm] = useState({ email: "", name: "", password: "", apiKeyName: "" });
+  const [newKey, setNewKey] = useState<{ id: string; key: string; last4: string } | null>(null);
+  const [createBusy, setCreateBusy] = useState(false);
 
   async function refresh() {
     setError("");
@@ -159,10 +163,102 @@ export default function AdminCustomersPage() {
     }
   }
 
+  async function doCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setCreateBusy(true);
+    setNewKey(null);
+    try {
+      const res = await api.admin.createCustomer({
+        email: createForm.email,
+        name: createForm.name,
+        password: createForm.password,
+        ...(createForm.apiKeyName.trim() ? { apiKeyName: createForm.apiKeyName.trim() } : {}),
+      });
+      setNewKey(res.apiKey);
+      setCreateForm({ email: "", name: "", password: "", apiKeyName: "" });
+      await refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCreateBusy(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("adminCustomers.title")} subtitle={t("adminCustomers.subtitle")} />
+      <PageHeader
+        title={t("adminCustomers.title")}
+        subtitle={t("adminCustomers.subtitle")}
+        actions={
+          <Button variant="outline" onClick={() => setShowCreate((v) => !v)}>
+            <Plus className="size-4" />
+            {t("adminCustomers.createTitle")}
+          </Button>
+        }
+      />
       {error && <ErrorNote message={error} />}
+
+      {showCreate && (
+        <Card>
+          <CardContent className="p-4">
+            <form onSubmit={doCreate} className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <label className="text-sm">{t("adminCustomers.createEmail")}</label>
+                <Input
+                  type="email"
+                  required
+                  value={createForm.email}
+                  onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <label className="text-sm">{t("adminCustomers.createName")}</label>
+                <Input
+                  required
+                  value={createForm.name}
+                  onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <label className="text-sm">{t("adminCustomers.createPassword")}</label>
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={createForm.password}
+                  onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <label className="text-sm">{t("adminCustomers.createApiKeyName")}</label>
+                <Input
+                  value={createForm.apiKeyName}
+                  onChange={(e) => setCreateForm({ ...createForm, apiKeyName: e.target.value })}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Button
+                  type="submit"
+                  disabled={createBusy || !createForm.email || !createForm.name || createForm.password.length < 8}
+                >
+                  {createBusy ? t("adminCustomers.createBusy") : t("adminCustomers.createSubmit")}
+                </Button>
+                <p className="mt-2 text-xs text-muted-foreground">{t("adminCustomers.createNote")}</p>
+              </div>
+            </form>
+
+            {newKey && (
+              <div className="mt-3 rounded-md border border-success/40 bg-success/10 p-3">
+                <p className="text-sm font-medium">{t("adminCustomers.newKeyTitle")}</p>
+                <code className="mt-1 block break-all text-sm">{newKey.key}</code>
+                <p className="mt-1 text-xs text-muted-foreground">{t("adminCustomers.newKeyNote")}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="flex flex-wrap gap-2">

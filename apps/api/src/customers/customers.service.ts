@@ -60,6 +60,48 @@ export class CustomersService {
     };
   }
 
+  /**
+   * Provision a customer from the admin panel: the admin vouches for the email,
+   * so the account is created verified and no verification email is sent. Same
+   * vaults + mirror-key provisioning as self-registration.
+   */
+  async registerByAdmin(input: { email: string; name: string; password: string }) {
+    const email = input.email.trim().toLowerCase();
+    const existing = await this.prisma.customer.findUnique({ where: { email } });
+    if (existing) throw new ConflictException("Email already registered");
+
+    const customer = await this.prisma.customer.create({
+      data: {
+        email,
+        name: input.name,
+        role: CustomerRole.CUSTOMER,
+        status: CustomerStatus.ACTIVE,
+        emailVerified: true,
+        passwordHash: await this.auth.hashPassword(input.password),
+      },
+    });
+
+    await this.prisma.tokenVault.createMany({
+      data: [
+        { customerId: customer.id, tier: TokenTier.REGULAR, balanceTokens: 0n },
+        { customerId: customer.id, tier: TokenTier.PREMIUM, balanceTokens: 0n },
+      ],
+    });
+
+    // Best-effort mirror key; the admin can provision it later if the upstream
+    // is not reachable at creation time.
+    await this.keys.ensureMirrorKey(customer.id).catch(() => undefined);
+
+    return {
+      id: customer.id,
+      email: customer.email,
+      name: customer.name,
+      role: customer.role,
+      status: customer.status,
+      emailVerified: customer.emailVerified,
+    };
+  }
+
   /** Resend the verification email for an unverified account. */
   async resendVerification(email: string): Promise<{ sent: boolean }> {
     const customer = await this.prisma.customer.findUnique({ where: { email } });

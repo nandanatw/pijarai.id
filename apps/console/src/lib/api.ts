@@ -273,6 +273,16 @@ export const api = {
       }>(`/admin/customers/${id}`),
     setCustomerStatus: (id: string, status: string) =>
       request(`/admin/customers/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    createCustomer: (body: { email: string; name: string; password: string; apiKeyName?: string }) =>
+      request<{
+        id: string;
+        email: string;
+        name: string;
+        role: string;
+        status: string;
+        emailVerified: boolean;
+        apiKey: { id: string; key: string; last4: string } | null;
+      }>("/admin/customers", { method: "POST", body: JSON.stringify(body) }),
     setQuota: (id: string, tier: string, monthlyQuota: number) =>
       request(`/admin/customers/${id}/quota`, {
         method: "PATCH",
@@ -382,6 +392,10 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ baseUrl, ...(secret ? { secret } : {}), ...(routerAdminPassword ? { routerAdminPassword } : {}) }),
       }),
+    providerHealth: () =>
+      request<{ ok: boolean; detail?: string }>("/admin/providers/health"),
+    deleteProvider: (id: string) =>
+      request<{ ok: boolean }>(`/admin/providers/${id}`, { method: "DELETE" }),
     upsertProvider: (kind: string, secret: string, tier?: string) =>
       request("/admin/providers", {
         method: "POST",

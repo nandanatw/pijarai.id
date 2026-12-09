@@ -9,7 +9,7 @@ import {
   Post,
   Query,
 } from "@nestjs/common";
-import { IsIn, IsInt, IsString, IsUUID, Min } from "class-validator";
+import { IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Min, MinLength } from "class-validator";
 import {
   CustomerRole,
   CustomerStatus,
@@ -19,6 +19,7 @@ import {
 import { PrismaService } from "../prisma";
 import { BillingService } from "../billing/billing.service";
 import { KeysService } from "../keys/keys.service";
+import { CustomersService } from "../customers/customers.service";
 import { CurrentUser, Roles } from "../auth/auth.guard";
 import { AuditService } from "./audit.service";
 
@@ -51,6 +52,24 @@ class RefundDto {
   reason!: string;
 }
 
+class CreateCustomerDto {
+  @IsEmail()
+  email!: string;
+
+  @IsString()
+  @MinLength(2)
+  name!: string;
+
+  @IsString()
+  @MinLength(8)
+  password!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  apiKeyName?: string;
+}
+
 @Controller("admin/customers")
 @Roles(CustomerRole.ADMIN)
 export class AdminCustomersController {
@@ -59,7 +78,33 @@ export class AdminCustomersController {
     private readonly billing: BillingService,
     private readonly keys: KeysService,
     private readonly audit: AuditService,
+    private readonly customers: CustomersService,
   ) {}
+
+  /**
+   * Create a customer from the admin panel. The admin vouches for the email, so
+   * the account is created verified. Optionally mint the first API key at once.
+   */
+  @Post()
+  async create(@CurrentUser() admin: AuthUser, @Body() dto: CreateCustomerDto) {
+    const customer = await this.customers.registerByAdmin({
+      email: dto.email,
+      name: dto.name,
+      password: dto.password,
+    });
+    const apiKey = dto.apiKeyName
+      ? await this.keys.create(customer.id, dto.apiKeyName).catch(() => null)
+      : null;
+    await this.audit.record({
+      actorType: "ADMIN",
+      actorId: admin.id,
+      action: "CUSTOMER_CREATE",
+      entity: "Customer",
+      entityId: customer.id,
+      after: { email: customer.email, apiKeyCreated: Boolean(apiKey) },
+    });
+    return { ...customer, apiKey };
+  }
 
   /** (Re)provision the customer's upstream mirror key — needed before gateway use. */
   @Post(":id/provision-key")

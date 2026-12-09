@@ -1,8 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  Inject,
   Logger,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -15,6 +18,8 @@ import { CryptoService } from "../common/crypto.service";
 import { CurrentUser, Roles } from "../auth/auth.guard";
 import { AuditService } from "./audit.service";
 import { ProviderRegistrationService } from "./provider-registration.service";
+import { UPSTREAM_PROVIDER } from "../upstream/upstream.module";
+import type { UpstreamProvider } from "@pijarai/upstream";
 
 class UpsertPackageDto {
   @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
@@ -120,11 +125,23 @@ export class AdminProvidersController {
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
     private readonly registration: ProviderRegistrationService,
+    @Inject(UPSTREAM_PROVIDER) private readonly upstream: UpstreamProvider,
   ) {}
 
   @Get("settings")
   settings() {
     return this.registration.settings();
+  }
+
+  /**
+   * Probe the 9Router health endpoint (internal `/api/health`), not an inference
+   * test. Returns up/down so an admin can distinguish "not configured" from
+   * "configured but unreachable".
+   */
+  @Get("health")
+  async health() {
+    const health = await this.upstream.health().catch(() => ({ ok: false, detail: "error" }));
+    return health;
   }
 
   @Post("connect")
@@ -190,6 +207,27 @@ export class AdminProvidersController {
       after: { kind: dto.kind, tier: dto.tier ?? null },
     });
     return { ok: true, id: record.id };
+  }
+
+  /**
+   * Delete a stored provider config (master key / router admin). A WEIZEROUTER
+   * master-key config that is still registered remotely is deleted locally only;
+   * the 9Router node/connection is left in place (reconnect recreates it).
+   */
+  @Delete(":id")
+  async remove(@CurrentUser() admin: AuthUser, @Param("id") id: string) {
+    const existing = await this.prisma.providerConfig.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException("Provider config not found");
+    await this.prisma.providerConfig.delete({ where: { id } });
+    await this.audit.record({
+      actorType: "ADMIN",
+      actorId: admin.id,
+      action: "PROVIDER_CONFIG_DELETE",
+      entity: "ProviderConfig",
+      entityId: id,
+      after: { kind: existing.kind, tier: existing.tier },
+    });
+    return { ok: true };
   }
 
   /** Register the stored WeizeRouter master keys into 9Router (both vaults). */
