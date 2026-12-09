@@ -13,16 +13,19 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
+useEffect(() => {
     let generation = 0;
     const deny = () => {
       ++generation;
       setEmail(null);
       router.replace("/staff/login");
     };
+    // Re-validate the session WITHOUT clearing email first. Clearing it on every
+    // check made the page blank out whenever the tab regained focus (the exact
+    // "blink + data lost" the admin was seeing). Keep showing the previous valid
+    // identity until this check confirms a problem.
     const check = async () => {
       const current = ++generation;
-      setEmail(null);
       setFailed(false);
       try {
         const staff = await api.staff.me();
