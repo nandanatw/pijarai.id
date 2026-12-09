@@ -65,7 +65,11 @@ describe("GatewayController streamResponse", () => {
   function makeController(upstream: { streamChat: () => AsyncIterable<UpstreamChunk> }) {
     const billing = {
       release: jest.fn(async () => undefined),
-      settle: jest.fn(async () => undefined),
+      settle: jest.fn(async (input: { billedTokens: number }) => ({
+        settled: true,
+        balanceAfter: 0n,
+        debitedTokens: input.billedTokens,
+      })),
       computeBilling: jest.fn((input: { promptTokens: number; completionTokens: number }) => ({
         ...input,
         billedTokens: input.promptTokens + input.completionTokens,
@@ -107,11 +111,48 @@ describe("GatewayController streamResponse", () => {
 
     expect(reply.hijacked).toBe(false);
     expect(reply.statusCode).toBe(502);
-    expect((reply.body as { error: { type: string } }).error.type).toBe("upstream_error");
+    const errorBody = (reply.body as { error: { type: string; message: string; request_id: string } }).error;
+    expect(errorBody.type).toBe("upstream_error");
+    // M1: the raw upstream text must not be echoed to the client.
+    expect(errorBody.message).not.toContain("9Router");
+    expect(errorBody.message).not.toContain("no active credentials");
+    expect(errorBody.request_id).toBe("req_1");
     expect(billing.release).toHaveBeenCalledWith("req_1");
     expect(prisma.usageRecord.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { requestId: "req_1" }, data: expect.objectContaining({ status: "FAILED" }) }),
     );
+  });
+
+  it("records the actually-debited tokens on the usage row (clamped settle)", async () => {
+    const upstream = {
+      async *streamChat(): AsyncIterable<UpstreamChunk> {
+        yield { data: '{"choices":[{"delta":{"content":"ok"}}]}', done: false };
+        yield { data: "[DONE]", done: true };
+      },
+    };
+    const { controller, billing, prisma, metrics } = makeController(upstream);
+    // Simulate a clamp: the computed amount exceeds what the vault could cover.
+    billing.computeBilling.mockReturnValue({
+      promptTokens: 1000,
+      completionTokens: 1000,
+      cachedTokens: 0,
+      estimated: false,
+      billedTokens: 2000,
+    } as never);
+    billing.settle.mockResolvedValue({ settled: true, balanceAfter: 0n, debitedTokens: 500 });
+    const reply = makeReply();
+
+    await (controller as unknown as {
+      streamResponse: (...a: unknown[]) => Promise<void>;
+    }).streamResponse(reply, auth, model, body, "req_3", Date.now());
+
+    expect(prisma.usageRecord.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { requestId: "req_3" },
+        data: expect.objectContaining({ billedTokens: 500n }),
+      }),
+    );
+    expect(metrics.recordBilled).toHaveBeenCalledWith(TokenTier.REGULAR, true, 500);
   });
 
   it("hijacks and writes SSE when the upstream yields chunks", async () => {

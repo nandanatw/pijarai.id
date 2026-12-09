@@ -77,7 +77,7 @@ export class BillingService {
   async settle(params: {
     requestId: string;
     billedTokens: number;
-  }): Promise<{ settled: boolean; balanceAfter: bigint }> {
+  }): Promise<{ settled: boolean; balanceAfter: bigint; debitedTokens: number }> {
     return this.prisma.$transaction(async (tx) => {
       const hold = await tx.balanceHold.findUnique({ where: { requestId: params.requestId } });
       if (!hold) throw new Error(`hold not found for request ${params.requestId}`);
@@ -91,7 +91,13 @@ export class BillingService {
         where: { idempotencyKey: `usage:${params.requestId}` },
       });
       if (alreadySettled) {
-        return { settled: false, balanceAfter: alreadySettled.balanceAfter };
+        // Report the amount actually debited the first time (stored as a
+        // negative ledger delta) so the caller can keep UsageRecord consistent.
+        return {
+          settled: false,
+          balanceAfter: alreadySettled.balanceAfter,
+          debitedTokens: Number(-alreadySettled.tokens),
+        };
       }
 
       const rows = await tx.$queryRaw<Array<{ balanceTokens: bigint }>>`
@@ -134,7 +140,7 @@ export class BillingService {
         });
       }
 
-      return { settled: true, balanceAfter };
+      return { settled: true, balanceAfter, debitedTokens: Number(debit) };
     });
   }
 

@@ -6,6 +6,7 @@ import {
   HttpException,
   HttpStatus,
   Inject,
+  Logger,
   Post,
   Req,
   Res,
@@ -63,6 +64,8 @@ function sseHeaders(origin: string | undefined, requestId: string): Record<strin
  */
 @Controller("v1")
 export class GatewayController {
+  private readonly logger = new Logger(GatewayController.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly gateway: GatewayService,
@@ -119,6 +122,7 @@ export class GatewayController {
     reply: FastifyReply,
     error: unknown,
     tier: TokenTier,
+    requestId: string,
     label?: string,
   ): Promise<void> {
     if (reply.sent) return;
@@ -131,14 +135,24 @@ export class GatewayController {
           message: `Kapasitas upstream untuk tier ${tier} sedang tidak tersedia. Coba lagi nanti.`,
           type: "upstream_capacity",
           code: "upstream_capacity",
+          request_id: requestId,
         },
       });
       return;
     }
+    // Upstream text can leak provider/model/internal detail; keep the raw cause
+    // server-side (with the request id) and return a stable generic message.
+    this.logger.error(
+      `Upstream error${label ? ` (${label})` : ""} for ${requestId}: ${
+        (error as Error)?.message ?? String(error)
+      }`,
+    );
     reply.status(502).send({
       error: {
-        message: (error as Error).message,
+        message: "Terjadi kesalahan pada upstream. Silakan coba lagi.",
         type: label ? `upstream_error:${label}` : "upstream_error",
+        code: "upstream_error",
+        request_id: requestId,
       },
     });
   }
@@ -239,7 +253,7 @@ export class GatewayController {
       await this.prisma.usageRecord
         .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
         .catch(() => undefined);
-      await this.sendUpstreamError(reply, error, model.tier);
+      await this.sendUpstreamError(reply, error, model.tier, requestId);
     }
   }
 
@@ -333,7 +347,7 @@ export class GatewayController {
         where: { requestId },
         data: { status: "FAILED", latencyMs: Date.now() - startedAt },
       }).catch(() => undefined);
-      await this.sendUpstreamError(reply, error, model.tier);
+      await this.sendUpstreamError(reply, error, model.tier, requestId);
     }
   }
 
@@ -354,15 +368,22 @@ export class GatewayController {
       estimated,
     });
 
-    await this.billing.settle({ requestId, billedTokens: computation.billedTokens });
-    this.metrics.recordBilled(modelTier, estimated, computation.billedTokens);
+    // Record what was ACTUALLY debited, not the requested computed amount: the
+    // settle path clamps the debit to the available balance, so writing the
+    // unclamped figure here would make UsageRecord.billedTokens disagree with
+    // the ledger (Σ ledger != Σ usage) and overstate billed tokens.
+    const { debitedTokens } = await this.billing.settle({
+      requestId,
+      billedTokens: computation.billedTokens,
+    });
+    this.metrics.recordBilled(modelTier, estimated, debitedTokens);
     await this.prisma.usageRecord.update({
       where: { requestId },
       data: {
         promptTokens: computation.promptTokens,
         completionTokens: computation.completionTokens,
         cachedTokens: computation.cachedTokens,
-        billedTokens: BigInt(computation.billedTokens),
+        billedTokens: BigInt(debitedTokens),
         estimated,
         status: "SETTLED",
         settled: true,
@@ -405,7 +426,7 @@ export class GatewayController {
       await this.prisma.usageRecord
         .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
         .catch(() => undefined);
-      await this.sendUpstreamError(reply, error, model.tier);
+      await this.sendUpstreamError(reply, error, model.tier, requestId);
       return;
     }
 
@@ -610,7 +631,7 @@ export class GatewayController {
           data: { status: "FAILED", latencyMs: Date.now() - startedAt },
         })
         .catch(() => undefined);
-      await this.sendUpstreamError(reply, error, model.tier, label);
+      await this.sendUpstreamError(reply, error, model.tier, requestId, label);
     }
   }
 
@@ -650,7 +671,7 @@ export class GatewayController {
       await this.prisma.usageRecord
         .update({ where: { requestId }, data: { status: "FAILED", latencyMs: Date.now() - startedAt } })
         .catch(() => undefined);
-      await this.sendUpstreamError(reply, error, model.tier, label);
+      await this.sendUpstreamError(reply, error, model.tier, requestId, label);
       return;
     }
 
