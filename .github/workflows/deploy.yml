@@ -2,8 +2,8 @@ name: Deploy
 
 # Auto-deploy: after the "CI" workflow succeeds on main, SSH to the VPS and run
 # the production deploy. Credentials live only in GitHub Secrets (never in code):
-#   VPS_HOST, VPS_USER, VPS_PORT (optional), VPS_DEPLOY_PATH (optional),
-#   and EITHER VPS_SSH_KEY (recommended) OR VPS_PASSWORD.
+#   DEPLOY_HOST, DEPLOY_USER, DEPLOY_PORT (optional), DEPLOY_PATH (optional),
+#   and EITHER DEPLOY_SSH_KEY (recommended) OR VPS_PASSWORD.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -40,7 +40,7 @@ jobs:
 
       - name: Configure SSH auth
         env:
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
         run: |
           set -euo pipefail
@@ -59,11 +59,11 @@ jobs:
 
       - name: Deploy over SSH
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_HOST: ${{ secrets.DEPLOY_HOST }}
+          VPS_USER: ${{ secrets.DEPLOY_USER }}
+          VPS_PORT: ${{ secrets.DEPLOY_PORT }}
           VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
-          VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+          VPS_DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           TARGET_SHA: ${{ steps.sha.outputs.sha }}
         run: |
           set -euo pipefail
