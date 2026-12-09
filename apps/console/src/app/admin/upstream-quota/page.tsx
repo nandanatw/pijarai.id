@@ -34,6 +34,10 @@ function fmt(n: number): string {
   return n.toLocaleString("id-ID");
 }
 
+function normalizeTokenInput(value: string): string {
+  return value.replace(/[.\s,]/g, "").replace(/\D/g, "");
+}
+
 export default function AdminUpstreamQuotaPage() {
   const [rows, setRows] = useState<QuotaView[]>([]);
   const [error, setError] = useState("");
@@ -60,12 +64,18 @@ export default function AdminUpstreamQuotaPage() {
     e.preventDefault();
     setError("");
     setNotice("");
+    const normalizedBalance = normalizeTokenInput(balance);
+    const normalizedThreshold = normalizeTokenInput(threshold);
+    if (!normalizedBalance) {
+      setError(t("adminQuota.form.invalidBalance"));
+      return;
+    }
     setBusy(true);
     try {
       await api.admin.setUpstreamBalance({
         tier,
-        balanceTokens: Number(balance),
-        ...(threshold ? { thresholdTokens: Number(threshold) } : {}),
+        balanceTokens: Number(normalizedBalance),
+        ...(normalizedThreshold ? { thresholdTokens: Number(normalizedThreshold) } : {}),
         ...(note ? { note } : {}),
       });
       setBalance("");
@@ -183,8 +193,8 @@ export default function AdminUpstreamQuotaPage() {
                 <Label htmlFor="quota-balance">{t("adminQuota.form.balance")}</Label>
                 <Input
                   id="quota-balance"
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={balance}
                   onChange={(e) => setBalance(e.target.value)}
                   required
@@ -195,8 +205,8 @@ export default function AdminUpstreamQuotaPage() {
                 <Label htmlFor="quota-threshold">{t("adminQuota.form.threshold")}</Label>
                 <Input
                   id="quota-threshold"
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={threshold}
                   onChange={(e) => setThreshold(e.target.value)}
                   className="w-48"

@@ -401,6 +401,7 @@ const id: Dict = {
   "adminQuota.form.threshold": "Ambang peringatan (token)",
   "adminQuota.form.note": "Catatan (opsional)",
   "adminQuota.form.save": "Simpan saldo",
+  "adminQuota.form.invalidBalance": "Masukkan jumlah token valid, contoh: 100000000000 atau 100.000.000.000.",
   "adminQuota.form.saved": "Saldo tersimpan.",
   "adminQuota.recover": "Tandai pulih",
   "adminQuota.recovered": "Tier {tier} ditandai pulih.",
