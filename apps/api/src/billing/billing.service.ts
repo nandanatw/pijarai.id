@@ -182,6 +182,7 @@ export class BillingService {
     tier: TokenTier;
     tokens: number;
     type: "DEPOSIT" | "REFUND" | "ADJUSTMENT";
+    auditAction?: "FINANCE_REFUND" | "FINANCE_ADJUST";
     idempotencyKey: string;
     actorType: "ADMIN" | "SYSTEM" | "CUSTOMER";
     adminId?: string;
@@ -198,6 +199,10 @@ export class BillingService {
         where: { idempotencyKey: params.idempotencyKey },
       });
       if (existing) {
+        if (params.auditAction && (existing.vaultId !== params.vaultId || existing.type !== params.type ||
+          existing.tokens !== BigInt(params.tokens) || existing.reason !== params.reason)) {
+          throw new BadRequestException("Operation ID already used for a different request");
+        }
         return { credited: false, balanceAfter: existing.balanceAfter };
       }
 
@@ -233,6 +238,14 @@ export class BillingService {
           reason: params.reason,
         },
       });
+      if (params.auditAction) {
+        await tx.auditLog.create({ data: {
+          actorType: "ADMIN", actorId: params.adminId, action: params.auditAction,
+          entity: "TokenVault", entityId: params.vaultId,
+          after: { operationKey: params.idempotencyKey, tier: params.tier, tokens: params.tokens,
+            reason: params.reason, balanceAfter: balanceAfter.toString() },
+        } });
+      }
       return { credited: true, balanceAfter };
     });
   }

@@ -49,6 +49,12 @@ const id: Dict = {
   "shell.command.openDocs": "Buka dokumentasi",
   "shell.command.logout": "Keluar dari akun",
   "shell.footer": "PijarAI Console — {tagline}",
+  "staff.workspace": "Staff Console",
+  "staff.login.title": "Staff masuk",
+  "staff.login.subtitle": "Masuk ke workspace operasional PijarAI.",
+  "staff.login.submit": "Masuk sebagai staff",
+  "staff.checkError": "Sesi staff tidak dapat diverifikasi.",
+  "staff.logoutError": "Logout gagal. Coba lagi.",
 
   // ── Auth ─────────────────────────────────────────────────
   "auth.login.title": "Masuk",
@@ -361,6 +367,9 @@ const id: Dict = {
   "adminFinance.deposits.col.date": "Tanggal",
   "adminFinance.deposits.filterAll": "Semua status",
   "adminFinance.ledger.empty": "Belum ada entri ledger.",
+  "adminFinance.range": "{start}–{end} dari {total} entri",
+  "adminFinance.customerId": "ID pelanggan",
+  "adminFinance.applyFilter": "Terapkan filter",
   "adminFinance.ledger.col.time": "Waktu",
   "adminFinance.ledger.col.customer": "Customer",
   "adminFinance.ledger.col.tier": "Vault",
@@ -466,6 +475,17 @@ const id: Dict = {
   "landing.why.billing": "Billing idempotent",
   "landing.why.billingDesc": "Saldo tak pernah negatif; setiap mutasi tercatat.",
   "landing.footer.tagline": "PijarAI — {tagline}",
+  "wallet.recentPayments": "Pembayaran terbaru",
+  "wallet.noPayments": "Belum ada pembayaran.",
+  "wallet.openPayment": "Buka pembayaran",
+  "wallet.refreshStatus": "Perbarui status dan saldo",
+  "wallet.deadline": "Batas pembayaran: {date}",
+  "wallet.qrPayload": "Salin kode QRIS",
+  "wallet.noPackages": "Belum ada paket yang tersedia untuk dibeli.",
+  "journey.start": "Mulai menggunakan API",
+  "journey.wallet": "Isi saldo sesuai tier model",
+  "journey.keys": "Buat API key untuk aplikasi",
+  "journey.playground": "Uji model di Playground",
 };
 
 const en: Partial<Dict> = {};

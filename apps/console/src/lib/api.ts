@@ -64,6 +64,17 @@ async function refreshAccessToken(): Promise<boolean> {
   return refreshInFlight;
 }
 
+const isStaffPath = (path: string) => /^\/(admin|staff)(?:\/|\?|$)/.test(path);
+export const STAFF_EXPIRED = "pijarai:staff-expired";
+
+async function staffFetch(path: string, init: RequestInit) {
+  const headers = new Headers(init.headers);
+  headers.delete("authorization");
+  const res = await fetch(`${BASE}${path}`, { ...init, headers, credentials: "include", cache: "no-store" });
+  if (res.status === 401 && path.startsWith("/admin/")) window.dispatchEvent(new Event(STAFF_EXPIRED));
+  return res;
+}
+
 async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
   const run = async (): Promise<Response> => {
     const headers: Record<string, string> = {
@@ -72,6 +83,7 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
       ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
       ...((init.headers as Record<string, string>) ?? {}),
     };
+    if (isStaffPath(path)) return staffFetch(path, { ...init, headers });
     if (auth) {
       const token = getToken();
       if (token) headers.authorization = `Bearer ${token}`;
@@ -82,7 +94,7 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
   let res = await run();
 
   // Access token expired: refresh once and retry (never on the refresh call).
-  if (res.status === 401 && auth && !path.startsWith("/auth/refresh")) {
+  if (res.status === 401 && auth && !isStaffPath(path) && !path.startsWith("/auth/refresh")) {
     if (await refreshAccessToken()) {
       res = await run();
     } else {
@@ -101,11 +113,17 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
 }
 
 export const api = {
+  staff: {
+    login: (email: string, password: string) => request("/staff/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+    me: () => request<{ email: string; role: string; status: string }>("/staff/auth/me"),
+    logout: () => request("/staff/auth/logout", { method: "POST" }),
+  },
   base: BASE,
   /** Public URL that starts the Google OAuth flow (redirect the browser here). */
   googleAuthUrl: () => `${BASE}/auth/google`,
   /** Authenticated fetch with the session token attached (used for SSE). */
   authFetch: (path: string, init: RequestInit = {}) => {
+    if (isStaffPath(path)) return staffFetch(path, init);
     const headers: Record<string, string> = { ...((init.headers as Record<string, string>) ?? {}) };
     const token = getToken();
     if (token) headers.authorization = `Bearer ${token}`;
@@ -265,15 +283,15 @@ export const api = {
     resetAccess: (id: string) =>
       request<{ ok: boolean; nrKeyId: string }>(`/admin/customers/${id}/reset-access`, { method: "POST" }),
     deleteCustomer: (id: string) => request(`/admin/customers/${id}`, { method: "DELETE" }),
-    refund: (id: string, tier: string, tokens: number, reason: string) =>
+    refund: (id: string, tier: string, tokens: number, reason: string, operationId: string) =>
       request(`/admin/customers/${id}/refund`, {
         method: "POST",
-        body: JSON.stringify({ tier, tokens, reason }),
+        body: JSON.stringify({ tier, tokens, reason, operationId }),
       }),
-    adjust: (id: string, tier: string, tokens: number, direction: "CREDIT" | "DEBIT", reason: string) =>
+    adjust: (id: string, tier: string, tokens: number, direction: "CREDIT" | "DEBIT", reason: string, operationId: string) =>
       request(`/admin/finance/customers/${id}/adjust`, {
         method: "POST",
-        body: JSON.stringify({ tier, tokens, direction, reason }),
+        body: JSON.stringify({ tier, tokens, direction, reason, operationId }),
       }),
     ledger: (page = 1, filter: { tier?: string; type?: string; customerId?: string } = {}) => {
       const qs = new URLSearchParams({ page: String(page) });
@@ -448,10 +466,7 @@ export const api = {
  * cannot carry the bearer token, so fetch the bytes and use a blob URL.
  */
 export async function downloadFile(path: string, filename: string): Promise<void> {
-  const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(`${BASE}${path}`, { headers });
+  const res = await api.authFetch(path);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     const payload = text ? (JSON.parse(text) as { error?: { message?: string } }) : null;

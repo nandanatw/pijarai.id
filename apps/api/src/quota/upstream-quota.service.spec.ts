@@ -87,4 +87,11 @@ describe("UpstreamQuotaService", () => {
     expect(updates[0]?.balanceTokens).toBe(5_000_000n);
     expect(updates[0]?.exhausted).toBe(false);
   });
+
+  it("keeps an explicit zero blocked until a positive balance is recorded", async () => {
+    const { service } = makeService();
+    expect((await service.setBalance({ tier: TokenTier.REGULAR, balanceTokens: 0 })).exhausted).toBe(true);
+    await expect(service.clearExhausted(TokenTier.REGULAR)).rejects.toThrow();
+    expect(await service.isExhausted(TokenTier.REGULAR)).toBe(true);
+  });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { api } from "@/lib/api";
 import { t } from "@/lib/i18n";
@@ -28,28 +28,28 @@ interface PackageRow {
   active: boolean;
 }
 
-interface DepositRow {
-  id: string;
-  customerEmail: string;
-  label: string;
-  tier: string;
-  priceIdr: number;
-  tokens: number;
-  status: string;
-  createdAt: string;
-  paidAt: string | null;
+function useHistory<T>(load: () => Promise<T>) {
+  const [result, setResult] = useState<{ load: typeof load; data?: T; error?: string }>();
+  useEffect(() => {
+    let current = true;
+    load().then(
+      (data) => { if (current) setResult({ load, data }); },
+      (error: Error) => { if (current) setResult({ load, error: error.message }); },
+    );
+    return () => { current = false; };
+  }, [load]);
+  return result?.load === load ? result : undefined;
 }
 
-interface LedgerRow {
-  id: string;
-  customerEmail: string;
-  tier: string;
-  type: string;
-  tokens: number;
-  balanceAfter: number;
-  actorType: string;
-  reason: string | null;
-  createdAt: string;
+// Both finance endpoints default to 50 rows per page.
+const PAGE_SIZE = 50;
+function Pager({page, total, count, change}: {page: number; total: number; count: number; change: (page: number) => void}) {
+  const offset = (page - 1) * PAGE_SIZE;
+  return <div className="flex flex-wrap items-center gap-2">
+    <span role="status" className="mr-auto text-sm text-muted-foreground">{t("adminFinance.range").replace("{start}", fmt(count ? offset + 1 : 0)).replace("{end}", fmt(count ? offset + count : 0)).replace("{total}", fmt(total))}</span>
+    <Button variant="outline" disabled={page <= 1} onClick={() => change(page - 1)}>{t("common.prev")}</Button>
+    <Button variant="outline" disabled={offset + PAGE_SIZE >= total} onClick={() => change(page + 1)}>{t("common.next")}</Button>
+  </div>;
 }
 
 function fmt(n: number): string {
@@ -61,12 +61,15 @@ export default function AdminFinancePage() {
   const [form, setForm] = useState({ tier: "REGULAR", tokens: "", priceIdr: "", label: "" });
   const [error, setError] = useState("");
 
-  const [deposits, setDeposits] = useState<DepositRow[]>([]);
+  const [depositPage, setDepositPage] = useState(1);
   const [depositStatus, setDepositStatus] = useState("");
-  const [depositSummary, setDepositSummary] = useState({ paidCount: 0, paidIdr: 0 });
+  const deposits = useHistory(useCallback(() => api.admin.deposits(depositPage, depositStatus), [depositPage, depositStatus]));
 
-  const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const [ledgerPage, setLedgerPage] = useState(1);
+  const [customerDraft, setCustomerDraft] = useState("");
+  const [customerId, setCustomerId] = useState("");
   const [ledgerTier, setLedgerTier] = useState("");
+  const ledger = useHistory(useCallback(() => api.admin.ledger(ledgerPage, { tier: ledgerTier, customerId }), [ledgerPage, ledgerTier, customerId]));
 
   async function refreshPackages() {
     setError("");
@@ -77,38 +80,9 @@ export default function AdminFinancePage() {
     }
   }
 
-  async function refreshDeposits() {
-    try {
-      const res = await api.admin.deposits(1, depositStatus);
-      setDeposits(res.items);
-      setDepositSummary(res.summary);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
-  async function refreshLedger() {
-    try {
-      const res = await api.admin.ledger(1, { tier: ledgerTier });
-      setLedger(res.items);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
   useEffect(() => {
     void refreshPackages();
-    void refreshDeposits();
-    void refreshLedger();
   }, []);
-
-  useEffect(() => {
-    void refreshDeposits();
-  }, [depositStatus]);
-
-  useEffect(() => {
-    void refreshLedger();
-  }, [ledgerTier]);
 
   async function create() {
     setError("");
@@ -241,13 +215,14 @@ export default function AdminFinancePage() {
         <TabsContent value="deposits" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">
-              {t("adminFinance.deposits.summary")
-                .replace("{count}", String(depositSummary.paidCount))
-                .replace("{amount}", fmt(depositSummary.paidIdr))}
+              {deposits?.data && t("adminFinance.deposits.summary")
+                .replace("{count}", fmt(deposits.data.summary.paidCount))
+                .replace("{amount}", fmt(deposits.data.summary.paidIdr))}
             </p>
             <select
               value={depositStatus}
-              onChange={(e) => setDepositStatus(e.target.value)}
+              aria-label={t("adminFinance.deposits.col.status")}
+              onChange={(e) => { setDepositStatus(e.target.value); setDepositPage(1); }}
               className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm"
             >
               <option value="">{t("adminFinance.deposits.filterAll")}</option>
@@ -270,14 +245,14 @@ export default function AdminFinancePage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {deposits.length === 0 ? (
+                  {!deposits?.data?.items.length ? (
                     <TableRow>
                       <TableCell colSpan={5}>
-                        <EmptyState title={t("adminFinance.deposits.empty")} />
+                        {!deposits ? <span role="status">{t("common.loading")}</span> : deposits.error ? <ErrorNote message={deposits.error} /> : <EmptyState title={t("adminFinance.deposits.empty")} />}
                       </TableCell>
                     </TableRow>
                   ) : (
-                    deposits.map((d) => (
+                    deposits.data.items.map((d) => (
                       <TableRow key={d.id}>
                         <TableCell className="whitespace-nowrap text-muted-foreground">
                           {new Date(d.createdAt).toLocaleString("id-ID")}
@@ -297,13 +272,19 @@ export default function AdminFinancePage() {
               </Table>
             </CardContent>
           </Card>
+          {deposits?.data && <Pager page={depositPage} total={deposits.data.total} count={deposits.data.items.length} change={setDepositPage} />}
         </TabsContent>
 
         <TabsContent value="ledger" className="flex flex-col gap-4">
-          <div className="flex justify-end">
+          <div className="flex flex-wrap justify-end gap-2">
+            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setCustomerId(customerDraft.trim()); setLedgerPage(1); }}>
+              <Input aria-label={t("adminFinance.customerId")} placeholder={t("adminFinance.customerId")} value={customerDraft} onChange={(e) => setCustomerDraft(e.target.value)} />
+              <Button type="submit" variant="outline">{t("adminFinance.applyFilter")}</Button>
+            </form>
             <select
               value={ledgerTier}
-              onChange={(e) => setLedgerTier(e.target.value)}
+              aria-label={t("adminFinance.ledger.col.tier")}
+              onChange={(e) => { setLedgerTier(e.target.value); setLedgerPage(1); }}
               className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm"
             >
               <option value="">{t("adminFinance.filterAllTier")}</option>
@@ -323,17 +304,18 @@ export default function AdminFinancePage() {
                     <TableHead>{t("adminFinance.ledger.col.tokens")}</TableHead>
                     <TableHead>{t("adminFinance.ledger.col.balance")}</TableHead>
                     <TableHead>{t("adminFinance.ledger.col.actor")}</TableHead>
+                    <TableHead>{t("adminFinance.ledger.col.reason")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {ledger.length === 0 ? (
+                  {!ledger?.data?.items.length ? (
                     <TableRow>
-                      <TableCell colSpan={7}>
-                        <EmptyState title={t("adminFinance.ledger.empty")} />
+                      <TableCell colSpan={8}>
+                        {!ledger ? <span role="status">{t("common.loading")}</span> : ledger.error ? <ErrorNote message={ledger.error} /> : <EmptyState title={t("adminFinance.ledger.empty")} />}
                       </TableCell>
                     </TableRow>
                   ) : (
-                    ledger.map((e) => (
+                    ledger.data.items.map((e) => (
                       <TableRow key={e.id}>
                         <TableCell className="whitespace-nowrap text-muted-foreground">
                           {new Date(e.createdAt).toLocaleString("id-ID")}
@@ -351,6 +333,7 @@ export default function AdminFinancePage() {
                         </TableCell>
                         <TableCell className="tabular-nums">{fmt(e.balanceAfter)}</TableCell>
                         <TableCell className="text-muted-foreground">{e.actorType}</TableCell>
+                        <TableCell className="break-words">{e.reason || "–"}</TableCell>
                       </TableRow>
                     ))
                   )}
@@ -358,6 +341,7 @@ export default function AdminFinancePage() {
               </Table>
             </CardContent>
           </Card>
+          {ledger?.data && <Pager page={ledgerPage} total={ledger.data.total} count={ledger.data.items.length} change={setLedgerPage} />}
         </TabsContent>
       </Tabs>
     </div>

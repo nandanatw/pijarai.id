@@ -145,7 +145,7 @@ export default function AdminUpstreamQuotaPage() {
                         {new Date(row.checkedAt).toLocaleString("id-ID")}
                       </TableCell>
                       <TableCell>
-                        {row.exhausted ? (
+                        {row.exhausted && row.remainingTokens > 0 ? (
                           <Button size="sm" variant="outline" onClick={() => recover(row.tier)}>
                             {t("adminQuota.recover")}
                           </Button>

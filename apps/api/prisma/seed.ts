@@ -1,18 +1,6 @@
-import { PrismaClient, CustomerRole, CustomerStatus, TokenTier } from "@prisma/client";
-import { randomBytes, scrypt as scryptCb } from "node:crypto";
-import { promisify } from "node:util";
+import { PrismaClient, TokenTier } from "@prisma/client";
 
 const prisma = new PrismaClient();
-const scrypt = promisify(scryptCb);
-
-// NOTE: the runtime auth service uses Argon2id. The seed intentionally keeps a
-// dependency-free scrypt hash so `prisma db seed` runs without native build
-// steps; the admin password is reset to Argon2id on first login if desired.
-async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(16).toString("hex");
-  const derived = (await scrypt(password, salt, 64)) as Buffer;
-  return `scrypt$${salt}$${derived.toString("hex")}`;
-}
 
 // NOTE: model catalog is NOT seeded. The real models come from the upstream
 // catalog via `POST /admin/models/sync` (WeizeRouter `/v1/models`). Seeding
@@ -28,37 +16,6 @@ const TOKEN_PACKAGES = [
 ];
 
 async function main(): Promise<void> {
-  const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@pijarai.id";
-  // Never provision a live admin with a well-known default password.
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD;
-  if (!adminPassword || adminPassword.length < 12) {
-    throw new Error(
-      "SEED_ADMIN_PASSWORD is required and must be at least 12 characters. " +
-        "Set it in the environment before running the seed.",
-    );
-  }
-
-  const admin = await prisma.customer.upsert({
-    where: { email: adminEmail },
-    update: {},
-    create: {
-      email: adminEmail,
-      name: "PijarAI Admin",
-      role: CustomerRole.ADMIN,
-      status: CustomerStatus.ACTIVE,
-      emailVerified: true,
-      passwordHash: await hashPassword(adminPassword),
-    },
-  });
-
-  for (const tier of [TokenTier.REGULAR, TokenTier.PREMIUM]) {
-    await prisma.tokenVault.upsert({
-      where: { customerId_tier: { customerId: admin.id, tier } },
-      update: {},
-      create: { customerId: admin.id, tier, balanceTokens: 0n },
-    });
-  }
-
   for (const pkg of TOKEN_PACKAGES) {
     const existing = await prisma.tokenPackage.findFirst({
       where: { tier: pkg.tier, tokens: pkg.tokens },
@@ -69,7 +26,7 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `Seed complete. Admin: ${adminEmail}. ${TOKEN_PACKAGES.length} packages. ` +
+    `Seed complete. ${TOKEN_PACKAGES.length} packages. ` +
       "Run POST /admin/models/sync to load the real model catalog.",
   );
 }

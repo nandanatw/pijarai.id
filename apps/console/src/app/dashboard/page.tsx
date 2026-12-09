@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { PageHeader, ErrorNote } from "@/components/page-header";
@@ -24,7 +25,7 @@ export default function DashboardPage() {
     api
       .usageOverview()
       .then((r) => setTotals(r.totals as { requests?: number; billedTokens?: number }))
-      .catch(() => undefined);
+      .catch((e) => setError(e.message));
   }
 
   useEffect(() => {
@@ -35,6 +36,16 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-6">
       <PageHeader title={t("dashboard.title")} subtitle={t("dashboard.subtitle")} />
       {error && <ErrorNote message={error} onRetry={load} />}
+      <section className="rounded-xl border border-border bg-card p-5">
+        <h2 className="mb-4 text-lg font-semibold">{t("journey.start")}</h2>
+        <ol className="grid gap-3 sm:grid-cols-3">
+          {(["wallet", "keys", "playground"] as const).map((step, index) => <li key={step}>
+            <Link className="block rounded-md border border-border p-3 hover:border-brand" href={`/dashboard/${step}`}>
+              <span className="mr-2 font-mono text-brand">0{index + 1}</span>{t(`journey.${step}`)}
+            </Link>
+          </li>)}
+        </ol>
+      </section>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {balances.map((b) => (

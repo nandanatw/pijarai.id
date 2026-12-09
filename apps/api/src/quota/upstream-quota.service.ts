@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { TokenTier } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 import { MailService } from "../mail/mail.service";
@@ -95,9 +95,9 @@ export class UpstreamQuotaService {
           : {}),
         ...(input.note !== undefined ? { note: input.note } : {}),
         checkedAt: new Date(),
-        // A fresh manual reading clears a previous auto-exhaustion.
-        exhausted: false,
-        exhaustedAt: null,
+        // Zero is still exhausted; only a positive confirmed reading recovers it.
+        exhausted: Math.max(Math.trunc(input.balanceTokens), 0) === 0,
+        exhaustedAt: Math.max(Math.trunc(input.balanceTokens), 0) === 0 ? new Date() : null,
       },
     });
     return this.view(updated.tier as TokenTier);
@@ -129,11 +129,13 @@ export class UpstreamQuotaService {
 
   /** Clear the exhaustion flag (admin confirms the upstream was topped up). */
   async clearExhausted(tier: TokenTier) {
-    await this.ensureRow(tier);
-    await this.prisma.upstreamBalance.update({
-      where: { tier },
+    const reading = await this.view(tier);
+    if (!reading.remainingTokens) throw new BadRequestException("Catat saldo upstream positif terlebih dahulu");
+    const result = await this.prisma.upstreamBalance.updateMany({
+      where: { tier, checkedAt: new Date(reading.checkedAt), balanceTokens: { gt: 0n } },
       data: { exhausted: false, exhaustedAt: null },
     });
+    if (!result.count) throw new BadRequestException("Pembacaan saldo berubah; muat ulang");
     return this.view(tier);
   }
 
@@ -147,10 +149,10 @@ export class UpstreamQuotaService {
       this.logger.warn(`No ALERT_EMAIL_TO configured; upstream ${tier} alert not emailed`);
       return;
     }
-    const subject = `[PijarAI] Kuota upstream ${tier} habis`;
-    const html = `<p>Kuota upstream WeizeRouter untuk vault <strong>${tier}</strong> ditandai habis.</p>
+    const subject = `[PijarAI] Tindakan diperlukan: kuota upstream ${tier} habis`;
+    const html = `<p><strong>Tindakan diperlukan:</strong> kuota upstream WeizeRouter untuk vault <strong>${tier}</strong> habis.</p>
 <p>Alasan: ${escapeHtml(reason)}</p>
-<p>Model tier ${tier} otomatis ditolak sampai admin menambah saldo dan menandainya pulih di Console → Providers.</p>`;
+<p>Model tier ${tier} otomatis ditolak. Tambah saldo di WeizeRouter, lalu catat saldo positif untuk tier ${tier} di Console → Kuota Upstream (/admin/upstream-quota).</p>`;
     for (const to of recipients) {
       await this.mail.send({ to, subject, html }).catch(() => undefined);
     }

@@ -7,7 +7,7 @@
 #
 #   bash scripts/init-env.sh
 #
-# Setelah selesai, password admin akan ditampilkan. Simpan baik-baik.
+# Akun staf dibuat terpisah; lihat DEPLOY.md.
 
 set -euo pipefail
 
@@ -42,7 +42,6 @@ NR_PW="$(gen 16)"
 NR_JWT="$(gen 24)"
 NR_SALT="$(gen 16)"
 GRAFANA_PW="$(gen 16)"
-SEED_PW="$(gen 16)"
 
 cp .env.example .env
 
@@ -72,7 +71,7 @@ set_kv "NINEROUTER_MACHINE_ID_SALT" "$NR_SALT"
 # image). Override NINEROUTER_IMAGE with a concrete version after generate.
 set_kv "NINEROUTER_IMAGE"           "ghcr.io/decolua/9router:latest"
 set_kv "GRAFANA_ADMIN_PASSWORD"     "$GRAFANA_PW"
-set_kv "SEED_ADMIN_PASSWORD"        "$SEED_PW"
+set_kv "STAFF_CONSOLE_ORIGIN"       "https://console.pijarai.id"
 # Production requires email verification (see GO-LIVE-RUNBOOK).
 set_kv "EMAIL_REQUIRE_VERIFICATION" "true"
 
@@ -81,13 +80,7 @@ chmod 600 .env
 echo ""
 echo "✅ .env berhasil dibuat dengan semua secret acak."
 echo ""
-echo "┌───────────────────────────────────────────────────────────┐"
-echo "│  SIMPAN INFORMASI INI (login admin nanti):                 │"
-echo "│                                                            │"
-echo "│    Email    : admin@pijarai.id                             │"
-echo "│    Password : ${SEED_PW}                  │"
-echo "│                                                            │"
-echo "└───────────────────────────────────────────────────────────┘"
+echo "Akun staf tidak dibuat dari seed. Ikuti bagian Akses staf di DEPLOY.md."
 echo ""
 echo "Langkah berikutnya:"
 echo "  bash scripts/deploy.sh"

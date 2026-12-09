@@ -18,6 +18,7 @@ describe("BillingService (credit / release)", () => {
       createdLedger: [] as unknown[],
     };
     const tx = {
+      auditLog: { create: jest.fn() },
       $executeRaw: jest.fn(async () => 1),
       $queryRaw: jest.fn(async () => [{ balanceTokens: state.balanceTokens }]),
       tokenLedger: {
@@ -42,7 +43,7 @@ describe("BillingService (credit / release)", () => {
   }
 
   it("credits a vault and returns the new balance", async () => {
-    const { service } = makeService({ balanceTokens: 100n });
+    const { service, tx } = makeService({ balanceTokens: 100n });
     const result = await service.credit({
       customerId: "c1",
       vaultId: "v1",
@@ -50,10 +51,12 @@ describe("BillingService (credit / release)", () => {
       tokens: 50,
       type: "REFUND",
       idempotencyKey: "k1",
+      auditAction: "FINANCE_REFUND",
       actorType: "ADMIN",
     });
     expect(result.credited).toBe(true);
     expect(result.balanceAfter).toBe(150n);
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
   });
 
   it("takes the advisory lock before checking idempotency", async () => {

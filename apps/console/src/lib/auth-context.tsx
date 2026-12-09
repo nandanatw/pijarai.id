@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, clearTokens, getToken, setTokens } from "@/lib/api";
+import { usePathname } from "next/navigation";
 
 interface User {
   id: string;
@@ -25,6 +26,12 @@ const AuthContext = createContext<AuthState>({
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const path = usePathname();
+  if (/^\/(admin|staff)(\/|$)/.test(path)) return <>{children}</>;
+  return <CustomerAuthProvider>{children}</CustomerAuthProvider>;
+}
+
+function CustomerAuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 

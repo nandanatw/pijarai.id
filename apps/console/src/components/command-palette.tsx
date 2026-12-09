@@ -12,7 +12,7 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
-import { CUSTOMER_NAV, navLabel } from "@/lib/nav";
+import { ADMIN_NAV, CUSTOMER_NAV, navLabel } from "@/lib/nav";
 import { t } from "@/lib/i18n";
 
 export interface CommandPaletteProps {
@@ -40,7 +40,7 @@ export function CommandPalette({ open, onOpenChange, isAdmin, onLogout }: Comman
       <CommandList>
         <CommandEmpty>{t("common.empty")}</CommandEmpty>
         <CommandGroup heading={t("shell.command.navigation")}>
-          {CUSTOMER_NAV.map((item) => (
+          {(isAdmin ? ADMIN_NAV : CUSTOMER_NAV).map((item) => (
             <CommandItem
               key={item.href}
               value={`${navLabel(item)} ${item.href}`}
@@ -50,18 +50,10 @@ export function CommandPalette({ open, onOpenChange, isAdmin, onLogout }: Comman
               <span>{navLabel(item)}</span>
             </CommandItem>
           ))}
-          {isAdmin && (
-            <CommandItem
-              value={`${t("nav.admin")} /admin`}
-              onSelect={() => run(() => router.push("/admin"))}
-            >
-              <Sparkles className="size-4 text-muted-foreground" />
-              <span>{t("nav.admin")}</span>
-            </CommandItem>
-          )}
         </CommandGroup>
         <CommandSeparator />
         <CommandGroup heading={t("shell.command.actions")}>
+          {!isAdmin && <>
           <CommandItem
             value={t("shell.command.newChat")}
             onSelect={() => run(() => router.push("/dashboard/playground"))}
@@ -78,6 +70,7 @@ export function CommandPalette({ open, onOpenChange, isAdmin, onLogout }: Comman
             <BookOpen className="size-4 text-muted-foreground" />
             <span>{t("shell.command.openDocs")}</span>
           </CommandItem>
+          </>}
           <CommandItem value={t("shell.command.logout")} onSelect={() => run(onLogout)}>
             <LogOut className="size-4 text-muted-foreground" />
             <span>{t("shell.command.logout")}</span>

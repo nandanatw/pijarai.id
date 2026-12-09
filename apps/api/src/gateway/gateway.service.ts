@@ -97,7 +97,7 @@ export class GatewayService {
     if (!apiKey) throw new UnauthorizedException("Invalid API key");
     if (apiKey.status === "REVOKED") throw new UnauthorizedException("API key revoked");
     if (apiKey.status === "SUSPENDED") throw new UnauthorizedException("API key suspended");
-    if (apiKey.customer.status !== CustomerStatus.ACTIVE) {
+    if (apiKey.customer.role !== 'CUSTOMER' || apiKey.customer.status !== CustomerStatus.ACTIVE) {
       throw new UnauthorizedException("Account suspended");
     }
 
@@ -125,7 +125,7 @@ export class GatewayService {
   async authenticateSession(user: AuthUser): Promise<AuthenticatedKey> {
     const customer = await this.prisma.customer.findUnique({ where: { id: user.id } });
     if (!customer) throw new UnauthorizedException("Account not found");
-    if (customer.status !== CustomerStatus.ACTIVE) {
+    if (customer.role !== 'CUSTOMER' || customer.status !== CustomerStatus.ACTIVE) {
       throw new UnauthorizedException("Account suspended");
     }
     const mirrorKey = await this.keys.getMirrorKey(customer.id).catch(() => null);

@@ -27,7 +27,7 @@ export class AuthService {
 
   async validateCredentials(email: string, password: string): Promise<AuthUser> {
     const customer = await this.prisma.customer.findUnique({ where: { email } });
-    if (!customer || !customer.passwordHash) {
+    if (!customer || customer.role !== 'CUSTOMER' || !customer.passwordHash) {
       // No password (Google-only account) → same generic error, no info leak.
       throw new UnauthorizedException("Invalid credentials");
     }
@@ -46,6 +46,7 @@ export class AuthService {
   }
 
   async issueAccessToken(user: AuthUser): Promise<string> {
+    if (user.role !== 'CUSTOMER') throw new UnauthorizedException();
     return this.jwt.signAsync(
       { sub: user.id, email: user.email, role: user.role },
       {
@@ -61,7 +62,7 @@ export class AuthService {
         secret: this.config.get<string>("jwtAccessSecret"),
       });
       const customer = await this.prisma.customer.findUnique({ where: { id: payload.sub } });
-      if (!customer) throw new UnauthorizedException();
+      if (!customer || customer.role !== 'CUSTOMER') throw new UnauthorizedException();
       if (customer.status !== CustomerStatus.ACTIVE) {
         throw new UnauthorizedException("Account suspended");
       }

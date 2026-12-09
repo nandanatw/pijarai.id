@@ -18,7 +18,12 @@ docs.pijarai.id {
 	reverse_proxy docs:3003
 }
 
-# Optional apex redirect to console.
 pijarai.id {
-	redir https://console.pijarai.id{uri} permanent
+	@storefront path / /_next/* /favicon.ico
+	handle @storefront {
+		reverse_proxy console:3002
+	}
+	handle {
+		redir https://console.pijarai.id{uri} permanent
+	}
 }

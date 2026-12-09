@@ -9,7 +9,7 @@ import {
   Post,
   Query,
 } from "@nestjs/common";
-import { IsIn, IsInt, IsString, Min } from "class-validator";
+import { IsIn, IsInt, IsString, IsUUID, Min } from "class-validator";
 import {
   CustomerRole,
   CustomerStatus,
@@ -37,6 +37,9 @@ class SetQuotaDto {
 }
 
 class RefundDto {
+  @IsUUID("4")
+  operationId!: string;
+
   @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
   tier!: TokenTier;
 
@@ -206,18 +209,11 @@ export class AdminCustomersController {
       tier: dto.tier,
       tokens: dto.tokens,
       type: "REFUND",
-      idempotencyKey: `refund:${id}:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+      idempotencyKey: `staff:${admin.id}:${dto.operationId}`,
+      auditAction: "FINANCE_REFUND",
       actorType: "ADMIN",
       adminId: admin.id,
       reason: dto.reason,
-    });
-    await this.audit.record({
-      actorType: "ADMIN",
-      actorId: admin.id,
-      action: "FINANCE_REFUND",
-      entity: "TokenVault",
-      entityId: vault.id,
-      after: { tier: dto.tier, tokens: dto.tokens, reason: dto.reason },
     });
     return { ok: true, balanceAfter: Number(result.balanceAfter) };
   }

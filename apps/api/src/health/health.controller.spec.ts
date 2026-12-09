@@ -15,6 +15,7 @@ describe("HealthController with global authentication", () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [HealthController],
       providers: [
+        { provide: StaffService, useValue: {} },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: AuthService, useValue: { verifyAccessToken } },
         { provide: HealthCheckService, useValue: {} },
@@ -42,3 +43,4 @@ describe("HealthController with global authentication", () => {
     expect(response.statusCode).toBe(401);
   });
 });
+import { StaffService } from '../auth/staff.service';

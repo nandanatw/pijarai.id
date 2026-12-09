@@ -103,7 +103,11 @@ export default function AdminCustomersPage() {
     if (!detail) return;
     setBusy(true);
     try {
-      await api.admin.refund(detail.id, refund.tier, Number(refund.tokens), refund.reason);
+      const key = JSON.stringify(["staff-refund", detail.id, refund.tier, Number(refund.tokens), refund.reason]);
+      const operationId = sessionStorage.getItem(key) ?? crypto.randomUUID();
+      sessionStorage.setItem(key, operationId);
+      await api.admin.refund(detail.id, refund.tier, Number(refund.tokens), refund.reason, operationId);
+      sessionStorage.removeItem(key);
       setRefund({ tier: "REGULAR", tokens: "", reason: "" });
       await open(detail.id);
       await refresh();

@@ -1,12 +1,14 @@
 import { Body, Controller, Get, NotFoundException, Param, Post, Query } from "@nestjs/common";
-import { IsIn, IsInt, IsString, Min } from "class-validator";
+import { IsIn, IsInt, IsString, IsUUID, Min } from "class-validator";
 import { TokenTier, CustomerRole, type AuthUser } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 import { BillingService } from "../billing/billing.service";
-import { AuditService } from "./audit.service";
 import { CurrentUser, Roles } from "../auth/auth.guard";
 
 class AdjustDto {
+  @IsUUID("4")
+  operationId!: string;
+
   @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
   tier!: TokenTier;
 
@@ -27,7 +29,6 @@ export class AdminFinanceController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly billing: BillingService,
-    private readonly audit: AuditService,
   ) {}
 
   @Post("customers/:id/adjust")
@@ -48,20 +49,13 @@ export class AdminFinanceController {
       tier: dto.tier,
       tokens: signed,
       type: "ADJUSTMENT",
-      idempotencyKey: `adjust:${customerId}:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+      idempotencyKey: `staff:${admin.id}:${dto.operationId}`,
+      auditAction: "FINANCE_ADJUST",
       actorType: "ADMIN",
       adminId: admin.id,
       reason: dto.reason,
     });
 
-    await this.audit.record({
-      actorType: "ADMIN",
-      actorId: admin.id,
-      action: "FINANCE_ADJUST",
-      entity: "TokenVault",
-      entityId: vault.id,
-      after: { tier: dto.tier, tokens: signed, balanceAfter: result.balanceAfter.toString() },
-    });
     return { ok: true, balanceAfter: Number(result.balanceAfter) };
   }
 

@@ -33,7 +33,7 @@ export class RefreshTokenService {
       throw new UnauthorizedException("Invalid refresh token");
     }
     const customer = await this.prisma.customer.findUnique({ where: { id: record.customerId } });
-    if (!customer) throw new UnauthorizedException("Invalid refresh token");
+    if (!customer || customer.role !== 'CUSTOMER') throw new UnauthorizedException("Invalid refresh token");
     // A suspended account must not be able to keep minting access tokens.
     if (customer.status !== CustomerStatus.ACTIVE) {
       throw new UnauthorizedException("Account suspended");

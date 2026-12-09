@@ -111,6 +111,24 @@ enum WebhookProcessStatus {
 
 // ── Identity ─────────────────────────────────────────────────
 
+model StaffAccount {
+  id String @id @default(cuid())
+  email String @unique
+  name String
+  passwordHash String
+  enabled Boolean @default(true)
+  sessions StaffSession[]
+}
+
+model StaffSession {
+  tokenHash String @id
+  staffId String
+  staff StaffAccount @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  @@index([staffId])
+}
+
 model Customer {
   id           String         @id @default(cuid())
   email        String         @unique

@@ -117,6 +117,7 @@ export class GoogleAuthService {
     if (!customer) {
       const byEmail = await this.prisma.customer.findUnique({ where: { email } });
       if (byEmail) {
+        if (byEmail.role !== 'CUSTOMER') throw new UnauthorizedException();
         customer = await this.prisma.customer.update({
           where: { id: byEmail.id },
           data: { googleId: profile.sub, emailVerified: true },
@@ -146,7 +147,7 @@ export class GoogleAuthService {
       await this.keys.ensureMirrorKey(customer.id).catch(() => undefined);
     }
 
-    if (customer.status !== CustomerStatus.ACTIVE) {
+    if (customer.role !== 'CUSTOMER' || customer.status !== CustomerStatus.ACTIVE) {
       throw new UnauthorizedException("Akun ditangguhkan.");
     }
     return {

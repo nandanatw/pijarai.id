@@ -26,6 +26,7 @@ const CAPABILITIES = [
 ] as const;
 
 export default function HomePage() {
+  const consoleUrl = (process.env.NEXT_PUBLIC_CONSOLE_URL ?? (process.env.NODE_ENV === "development" ? "" : "https://console.pijarai.id")).replace(/\/$/, "");
   const docsUrl = process.env.NEXT_PUBLIC_DOCS_URL ?? "https://docs.pijarai.id";
 
   return (
@@ -37,10 +38,10 @@ export default function HomePage() {
             <a href={docsUrl}>{t("nav.docs")}</a>
           </Button>
           <Button variant="ghost" size="sm" asChild>
-            <Link href="/login">{t("nav.login")}</Link>
+            <Link href={`${consoleUrl}/login`}>{t("nav.login")}</Link>
           </Button>
           <Button size="sm" asChild>
-            <Link href="/dashboard">{t("landing.cta.dashboard")}</Link>
+            <Link href={`${consoleUrl}/register`}>{t("auth.submit.register")}</Link>
           </Button>
         </nav>
       </header>
@@ -60,8 +61,8 @@ export default function HomePage() {
             </p>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
               <Button size="lg" asChild>
-                <Link href="/dashboard">
-                  {t("landing.cta.dashboard")}
+                <Link href={`${consoleUrl}/register`}>
+                  {t("auth.submit.register")}
                   <ArrowRight className="size-4" />
                 </Link>
               </Button>
@@ -122,13 +123,13 @@ export default function HomePage() {
             <p className="mx-auto mt-3 max-w-xl text-sm text-muted-foreground">{t("brand.tagline")}</p>
             <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
               <Button size="lg" asChild>
-                <Link href="/dashboard">
+                <Link href={`${consoleUrl}/dashboard`}>
                   {t("landing.cta.dashboard")}
                   <ArrowRight className="size-4" />
                 </Link>
               </Button>
               <Button size="lg" variant="outline" asChild>
-                <Link href="/dashboard/playground">
+                <Link href={`${consoleUrl}/dashboard/playground`}>
                   <Sparkles className="size-4" />
                   {t("landing.cta.playground")}
                 </Link>
@@ -147,7 +148,7 @@ export default function HomePage() {
             <a href={docsUrl} className="hover:text-foreground">
               {t("nav.docs")}
             </a>
-            <Link href="/login" className="hover:text-foreground">
+            <Link href={`${consoleUrl}/login`} className="hover:text-foreground">
               {t("nav.login")}
             </Link>
           </div>

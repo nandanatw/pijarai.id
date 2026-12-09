@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { t } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { useRouter } from "next/navigation";
 
@@ -8,15 +9,11 @@ import { useRouter } from "next/navigation";
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const router = useRouter();
-  const [checked, setChecked] = useState(false);
 
   useEffect(() => {
-    if (!loading) {
-      if (!user) router.replace("/login");
-      else setChecked(true);
-    }
+    if (!loading && !user) router.replace("/login");
   }, [loading, user, router]);
 
-  if (loading || !checked) return <p className="text-sm text-muted-foreground">Memuat…</p>;
+  if (loading || !user) return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
   return <>{children}</>;
 }

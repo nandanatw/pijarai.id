@@ -70,6 +70,22 @@ Cloudflare → DNS → Records → tambah 4 record (Type A, Content = IP VPS):
 
 Cloudflare → SSL/TLS → mode **Full**.
 
+### Akses staf (berbeda dari akun pelanggan)
+
+Sebelum mengalihkan trafik ke versi ini, siapkan backup database dan akses SSH operator. Tetapkan `STAFF_CONSOLE_ORIGIN=https://console.pijarai.id` dan tambahkan origin tersebut ke `CORS_ORIGINS`. Bangun image baru dan terapkan migrasi terlebih dahulu. Dari root repo di VPS, gunakan image **baru** untuk membuat staf pertama, dengan password baru (minimal 16 karakter), bukan password admin seed:
+
+```bash
+read -rsp 'Password baru staf: ' STAFF_PW; echo
+printf '%s' "$STAFF_PW" | docker compose --env-file .env -f docker/compose.prod.yml run --rm --no-deps -T api pnpm --filter @pijarai/api staff:provision operator@example.com
+unset STAFF_PW
+```
+
+Untuk instalasi lama, deploy rutin cukup `bash scripts/deploy.sh`; seed tidak
+lagi membuat akun admin. Gunakan `bash scripts/deploy.sh --seed` hanya saat
+bootstrap awal bila paket token belum ada.
+
+Ganti `operator@example.com` dengan email staf. Setelah cutover, masuk melalui `https://console.pijarai.id/staff/login`. Identitas admin lama tidak dimigrasikan otomatis dan login pelanggan tidak memberikan akses staf. Uji logout staf dan pastikan akses admin tertutup sementara sesi pelanggan tetap berjalan. Jangan hapus baris pelanggan lama untuk memigrasikan staf.
+
 ### 7. Tes
 
 Cek cepat:
@@ -77,24 +93,17 @@ Cek cepat:
 curl https://api.pijarai.id/health/live    # harap: {"ok":true}
 ```
 
-**Smoke test otomatis** (uji alur penuh: login, registrasi, top-up, key, gateway
-stream & non-stream, billing, usage, admin):
+**Uji pelanggan setelah deploy.** Siapkan akun pelanggan khusus pengujian yang sudah terverifikasi, key milik akun tersebut, dan saldo terbatas. Jangan gunakan akun pelanggan nyata. Pengujian mengirim dua request berbayar kecil; tidak membuat akun, menambah saldo, atau menghapus data.
 ```bash
 cd /root/pijarai.id
-API_BASE_URL=http://localhost:3001 \
-ADMIN_EMAIL=admin@pijarai.id \
-ADMIN_PASSWORD='<SEED_ADMIN_PASSWORD dari .env>' \
+export API_BASE_URL=https://api.pijarai.id SMOKE_EMAIL='<email-canary>' SMOKE_MODEL='<id-model-yang-aktif>' SMOKE_TIER=REGULAR
+read -rsp 'Password canary: ' SMOKE_PASSWORD; echo
+read -rsp 'Key canary: ' SMOKE_API_KEY; echo
+export SMOKE_PASSWORD SMOKE_API_KEY
 node scripts/smoke-test.mjs
+unset SMOKE_PASSWORD SMOKE_API_KEY
 ```
-Hasil: daftar `PASS`/`FAIL` per langkah + ringkasan. Exit code 0 = semua lulus.
-
-> Kalau `EMAIL_REQUIRE_VERIFICATION=true`, smoke test login customer akan
-> di-SKIP (email belum diverifikasi). Untuk uji penuh, set
-> `EMAIL_REQUIRE_VERIFICATION=false` sementara di `.env`, restart API, lalu
-> jalankan lagi.
-
-Browser: **https://console.pijarai.id** → login `admin@pijarai.id` + password
-yang dicatat di langkah 4.
+Exit code 0 hanya jika sesi pelanggan tidak dapat membuka API staf, dua respons selesai, dan kenaikan usage sesuai debit wallet. Biarkan verifikasi email aktif. Jika konfigurasi belum siap, hasilnya tidak lengkap, bukan lulus. Jangan membagikan nilai password atau key.
 
 ### 8. Onboarding provider (butuh akses reseller WeizeRouter)
 
