@@ -78,7 +78,11 @@ export class UpstreamQuotaService {
     return Number(agg._sum.billedTokens ?? 0n);
   }
 
-  /** Admin sets the balance observed in the WeizeRouter panel (resets the counter). */
+  /**
+   * Admin sets the balance observed in the WeizeRouter panel (resets the
+   * consumption counter). A confirmed positive reading clears exhaustion; an
+   * explicit zero keeps the tier blocked.
+   */
   async setBalance(input: {
     tier: TokenTier;
     balanceTokens: number;
@@ -86,18 +90,18 @@ export class UpstreamQuotaService {
     note?: string;
   }) {
     await this.ensureRow(input.tier);
+    const balance = toWholeTokens(input.balanceTokens);
     const updated = await this.prisma.upstreamBalance.update({
       where: { tier: input.tier },
       data: {
-        balanceTokens: BigInt(Math.max(Math.trunc(input.balanceTokens), 0)),
+        balanceTokens: balance,
         ...(input.thresholdTokens !== undefined
-          ? { thresholdTokens: BigInt(Math.max(Math.trunc(input.thresholdTokens), 0)) }
+          ? { thresholdTokens: toWholeTokens(input.thresholdTokens) }
           : {}),
         ...(input.note !== undefined ? { note: input.note } : {}),
         checkedAt: new Date(),
-        // Zero is still exhausted; only a positive confirmed reading recovers it.
-        exhausted: Math.max(Math.trunc(input.balanceTokens), 0) === 0,
-        exhaustedAt: Math.max(Math.trunc(input.balanceTokens), 0) === 0 ? new Date() : null,
+        exhausted: balance === 0n,
+        exhaustedAt: balance === 0n ? new Date() : null,
       },
     });
     return this.view(updated.tier as TokenTier);
@@ -107,7 +111,7 @@ export class UpstreamQuotaService {
     await this.ensureRow(tier);
     await this.prisma.upstreamBalance.update({
       where: { tier },
-      data: { thresholdTokens: BigInt(Math.max(Math.trunc(thresholdTokens), 0)) },
+      data: { thresholdTokens: toWholeTokens(thresholdTokens) },
     });
     return this.view(tier);
   }
@@ -127,12 +131,17 @@ export class UpstreamQuotaService {
     await this.alert(tier, reason);
   }
 
-  /** Clear the exhaustion flag (admin confirms the upstream was topped up). */
+  /**
+   * Clear the exhaustion flag (admin confirms the upstream was topped up).
+   * Requires a recorded positive balance; a zero reading must be updated first.
+   */
   async clearExhausted(tier: TokenTier) {
-    const reading = await this.view(tier);
-    if (!reading.remainingTokens) throw new BadRequestException("Catat saldo upstream positif terlebih dahulu");
+    const row = await this.ensureRow(tier);
+    if (row.balanceTokens <= 0n) {
+      throw new BadRequestException("Catat saldo upstream positif terlebih dahulu");
+    }
     const result = await this.prisma.upstreamBalance.updateMany({
-      where: { tier, checkedAt: new Date(reading.checkedAt), balanceTokens: { gt: 0n } },
+      where: { tier, balanceTokens: { gt: 0n } },
       data: { exhausted: false, exhaustedAt: null },
     });
     if (!result.count) throw new BadRequestException("Pembacaan saldo berubah; muat ulang");
@@ -157,6 +166,17 @@ export class UpstreamQuotaService {
       await this.mail.send({ to, subject, html }).catch(() => undefined);
     }
   }
+}
+
+/**
+ * Coerce an admin-entered token amount to a non-negative whole BigInt. Fractions
+ * are rounded; values beyond safe-integer range are clamped to avoid overflow.
+ */
+function toWholeTokens(value: number): bigint {
+  if (!Number.isFinite(value)) return 0n;
+  const rounded = Math.round(value);
+  const safe = Math.max(Math.min(rounded, Number.MAX_SAFE_INTEGER), 0);
+  return BigInt(safe);
 }
 
 function escapeHtml(value: string): string {

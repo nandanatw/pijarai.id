@@ -393,6 +393,8 @@ const id: Dict = {
   "adminQuota.col.threshold": "Ambang",
   "adminQuota.col.status": "Status",
   "adminQuota.col.checked": "Dicek",
+  "adminQuota.col.actions": "Aksi",
+  "adminQuota.edit": "Ubah",
   "adminQuota.status.ok": "Tersedia",
   "adminQuota.status.exhausted": "Habis",
   "adminQuota.status.low": "Menipis",
@@ -402,7 +404,13 @@ const id: Dict = {
   "adminQuota.form.note": "Catatan (opsional)",
   "adminQuota.form.save": "Simpan saldo",
   "adminQuota.form.invalidBalance": "Masukkan jumlah token valid, contoh: 100000000000 atau 100.000.000.000.",
+  "adminQuota.form.invalidThreshold": "Masukkan ambang peringatan yang valid, contoh: 10000000000.",
   "adminQuota.form.saved": "Saldo tersimpan.",
+  "adminQuota.form.cancel": "Batal",
+  "adminQuota.form.editing": "Mengubah saldo vault {tier}. Kolom lain pada baris ini aktif.",
+  "adminQuota.form.preview": "Nilai terbaca",
+  "adminQuota.form.formatHint":
+    "Boleh pakai pemisah ribuan: 97.556.489.537. Koma dianggap desimal dan dibulatkan, mis. 97,5 → 98.",
   "adminQuota.recover": "Tandai pulih",
   "adminQuota.recovered": "Tier {tier} ditandai pulih.",
 

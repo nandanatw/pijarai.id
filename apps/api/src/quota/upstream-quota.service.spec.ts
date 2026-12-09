@@ -39,6 +39,11 @@ describe("UpstreamQuotaService", () => {
           row = { ...row, ...data };
           return row;
         }),
+        updateMany: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          updates.push(data);
+          row = { ...row, ...data };
+          return { count: 1 };
+        }),
       },
       usageRecord: {
         aggregate: jest.fn(async () => ({ _sum: { billedTokens: overrides.consumed ?? 0n } })),
