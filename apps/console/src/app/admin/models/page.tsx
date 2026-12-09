@@ -26,11 +26,12 @@ interface ModelRow {
   tier: string;
   multiplier: number;
   enabled: boolean;
+  disabledByAdmin: boolean;
 }
 
 export default function AdminModelsPage() {
   const [models, setModels] = useState<ModelRow[]>([]);
-  const [counts, setCounts] = useState({ total: 0, enabled: 0, disabled: 0 });
+  const [counts, setCounts] = useState({ total: 0, enabled: 0, disabled: 0, prunable: 0 });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [syncing, setSyncing] = useState(false);
@@ -84,7 +85,7 @@ export default function AdminModelsPage() {
   }
 
   async function pruneDisabled() {
-    if (!window.confirm(t("adminModels.pruneConfirm", { count: counts.disabled }))) return;
+    if (!window.confirm(t("adminModels.pruneConfirm", { count: counts.prunable }))) return;
     try {
       const res = await api.admin.pruneDisabledModels();
       setNotice(t("adminModels.pruned", { count: res.deleted }));
@@ -101,10 +102,10 @@ export default function AdminModelsPage() {
         subtitle={t("adminModels.subtitle")}
         actions={
           <div className="flex gap-2">
-            {counts.disabled > 0 && (
+            {counts.prunable > 0 && (
               <Button variant="outline" onClick={pruneDisabled}>
                 <Trash2 className="size-4" />
-                {t("adminModels.prune", { count: counts.disabled })}
+                {t("adminModels.prune", { count: counts.prunable })}
               </Button>
             )}
             <Button onClick={sync} disabled={syncing}>
@@ -165,7 +166,18 @@ export default function AdminModelsPage() {
                     <TableCell>
                       <select
                         value={m.tier}
-                        onChange={(e) => update(m.id, { tier: e.target.value })}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          if (next === m.tier) return;
+                          // Tier drives billing, so a misclick must not silently
+                          // re-route charges. Confirm, and revert the control if
+                          // the change is declined.
+                          if (!window.confirm(t("adminModels.tierConfirm", { id: m.upstreamModelId, tier: next }))) {
+                            e.target.value = m.tier;
+                            return;
+                          }
+                          void update(m.id, { tier: next });
+                        }}
                         className="h-8 rounded-md border border-border bg-secondary/60 px-2 text-sm"
                       >
                         <option value="REGULAR">REGULAR</option>

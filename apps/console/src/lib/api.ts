@@ -343,7 +343,7 @@ export const api = {
       request(`/admin/packages/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
     models: () =>
       request<{
-        counts: { total: number; enabled: number; disabled: number };
+        counts: { total: number; enabled: number; disabled: number; prunable: number };
         models: Array<{
           id: string;
           upstreamModelId: string;
@@ -352,6 +352,7 @@ export const api = {
           tier: string;
           multiplier: number;
           enabled: boolean;
+          disabledByAdmin: boolean;
         }>;
       }>("/admin/models"),
     syncModels: () =>

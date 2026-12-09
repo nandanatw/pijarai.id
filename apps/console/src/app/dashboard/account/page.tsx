@@ -115,7 +115,7 @@ export default function AccountPage() {
               />
             </div>
             {error && <ErrorNote message={error} />}
-            {notice && <p className="text-sm text-emerald-500">{notice}</p>}
+            {notice && <p className="text-sm text-success">{notice}</p>}
             <div>
               <Button type="submit" disabled={busy || !currentPassword || !newPassword}>
                 {busy ? t("account.saving") : t("account.save")}

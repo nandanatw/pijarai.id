@@ -325,6 +325,7 @@ const id: Dict = {
   "adminModels.col.actions": "Aksi",
   "adminModels.deactivate": "Nonaktifkan",
   "adminModels.activate": "Aktifkan",
+  "adminModels.tierConfirm": "Ubah tier {id} menjadi {tier}? Perubahan ini langsung memengaruhi tagihan model.",
 
   // ── Admin: providers ─────────────────────────────────────
   "adminProviders.title": "Provider Upstream",
