@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query } from "@nestjs/common";
 import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, Min } from "class-validator";
 import { CustomerRole, TokenTier } from "@pijarai/types";
 import type { UpstreamProvider } from "@pijarai/upstream";
 import { PrismaService } from "../prisma";
 import { UPSTREAM_PROVIDER } from "../upstream/upstream.module";
 import { Roles } from "../auth/auth.guard";
+import { ModelHealthService } from "./model-health.service";
 
 class UpdateModelDto {
   @IsOptional()
@@ -31,6 +32,7 @@ export class AdminModelsController {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(UPSTREAM_PROVIDER) private readonly upstream: UpstreamProvider,
+    private readonly modelHealth: ModelHealthService,
   ) {}
 
   @Get()
@@ -111,6 +113,16 @@ export class AdminModelsController {
   async remove(@Param("id") id: string) {
     await this.prisma.model.delete({ where: { id } });
     return { ok: true };
+  }
+
+  /**
+   * Probe enabled models with one tiny request each and report which answer vs
+   * which are broken (grouped by error class). Optional `ids` limits the probe.
+   */
+  @Get("health")
+  async health(@Query("ids") ids?: string) {
+    const idList = ids ? ids.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+    return this.modelHealth.probe(idList);
   }
 
   /**

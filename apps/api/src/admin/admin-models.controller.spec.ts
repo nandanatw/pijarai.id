@@ -25,8 +25,9 @@ describe("AdminModelsController.sync", () => {
       },
     };
     const upstream = { listModels: jest.fn(async () => upstreamModels) };
+    const modelHealth = { probe: jest.fn(async () => ({ results: [], summary: { ok: 0 } })) };
     return {
-      controller: new AdminModelsController(prisma as never, upstream as never),
+      controller: new AdminModelsController(prisma as never, upstream as never, modelHealth as never),
       prisma,
       upserts,
     };

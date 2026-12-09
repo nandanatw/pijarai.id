@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { Activity, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { PageHeader, ErrorNote, EmptyState } from "@/components/page-header";
@@ -29,12 +29,41 @@ interface ModelRow {
   disabledByAdmin: boolean;
 }
 
+interface HealthResult {
+  results: Array<{
+    upstreamModelId: string;
+    tier: string;
+    status: string;
+    statusCode: number | null;
+    latencyMs: number;
+    detail?: string;
+  }>;
+  summary: {
+    ok: number;
+    revoked: number;
+    auth_error: number;
+    busy: number;
+    upstream_error: number;
+    timeout: number;
+    no_key: number;
+  };
+}
+
+function healthBadge(status: string): "success" | "warning" | "destructive" | "secondary" {
+  if (status === "ok") return "success";
+  if (status === "busy") return "warning";
+  if (status === "no_key") return "secondary";
+  return "destructive";
+}
+
 export default function AdminModelsPage() {
   const [models, setModels] = useState<ModelRow[]>([]);
   const [counts, setCounts] = useState({ total: 0, enabled: 0, disabled: 0, prunable: 0 });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [health, setHealth] = useState<HealthResult | null>(null);
+  const [checkingHealth, setCheckingHealth] = useState(false);
 
   async function refresh() {
     setError("");
@@ -50,6 +79,20 @@ export default function AdminModelsPage() {
   useEffect(() => {
     void refresh();
   }, []);
+
+  async function checkHealth() {
+    setError("");
+    setNotice("");
+    setCheckingHealth(true);
+    setHealth(null);
+    try {
+      setHealth(await api.admin.modelHealth());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setCheckingHealth(false);
+    }
+  }
 
   async function sync() {
     setNotice("");
@@ -108,6 +151,10 @@ export default function AdminModelsPage() {
                 {t("adminModels.prune", { count: counts.prunable })}
               </Button>
             )}
+            <Button variant="outline" onClick={checkHealth} disabled={checkingHealth}>
+              <Activity className="size-4" />
+              {checkingHealth ? t("adminModels.healthChecking") : t("adminModels.health")}
+            </Button>
             <Button onClick={sync} disabled={syncing}>
               <RefreshCw className="size-4" />
               {t("adminModels.sync")}
@@ -133,6 +180,51 @@ export default function AdminModelsPage() {
           {t("adminModels.countTotal")}: <strong className="tabular-nums">{counts.total}</strong>
         </span>
       </div>
+
+      {health && (
+        <Card>
+          <CardContent className="flex flex-col gap-3">
+            <p className="text-sm text-muted-foreground">
+              {t("adminModels.healthSummary", health.summary)}
+            </p>
+            {health.results.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("adminModels.healthEmpty")}</p>
+            ) : (
+              <div className="max-h-72 overflow-y-auto rounded-md border border-border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("adminModels.col.modelId")}</TableHead>
+                      <TableHead>{t("adminModels.col.tier")}</TableHead>
+                      <TableHead>{t("adminModels.col.health")}</TableHead>
+                      <TableHead>{t("adminModels.col.actions")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {health.results.map((r) => (
+                      <TableRow key={r.upstreamModelId}>
+                        <TableCell>
+                          <code className="text-xs">{r.upstreamModelId}</code>
+                        </TableCell>
+                        <TableCell>{r.tier}</TableCell>
+                        <TableCell>
+                          <Badge variant={healthBadge(r.status)}>{r.status}</Badge>
+                          {r.statusCode !== null && r.statusCode !== 200 && (
+                            <span className="ml-1 text-xs text-muted-foreground">({r.statusCode})</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {r.detail ? r.detail.slice(0, 80) : `${r.latencyMs}ms`}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="p-0">

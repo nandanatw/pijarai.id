@@ -367,6 +367,18 @@ export const api = {
       }>("/admin/models"),
     syncModels: () =>
       request<{ synced: number; disabled: number }>("/admin/models/sync", { method: "POST" }),
+    modelHealth: () =>
+      request<{
+        results: Array<{
+          upstreamModelId: string;
+          tier: string;
+          status: string;
+          statusCode: number | null;
+          latencyMs: number;
+          detail?: string;
+        }>;
+        summary: { ok: number; revoked: number; auth_error: number; busy: number; upstream_error: number; timeout: number; no_key: number };
+      }>("/admin/models/health"),
     updateModel: (id: string, body: Record<string, unknown>) =>
       request(`/admin/models/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
     deleteModel: (id: string) => request(`/admin/models/${id}`, { method: "DELETE" }),

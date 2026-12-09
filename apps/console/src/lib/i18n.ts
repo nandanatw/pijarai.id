@@ -343,6 +343,11 @@ const id: Dict = {
   "adminModels.deactivate": "Nonaktifkan",
   "adminModels.activate": "Aktifkan",
   "adminModels.tierConfirm": "Ubah tier {id} menjadi {tier}? Perubahan ini langsung memengaruhi tagihan model.",
+  "adminModels.health": "Cek kesehatan model",
+  "adminModels.healthChecking": "Memeriksa…",
+  "adminModels.healthSummary": "OK {ok} · Revoked {revoked} · Auth error {auth_error} · Sibuk {busy} · Error {upstream_error} · Timeout {timeout}",
+  "adminModels.healthEmpty": "Tidak ada model aktif untuk diperiksa.",
+  "adminModels.col.health": "Kesehatan",
 
   // ── Admin: providers ─────────────────────────────────────
   "adminProviders.title": "Provider Upstream",

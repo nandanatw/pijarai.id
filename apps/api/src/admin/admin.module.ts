@@ -16,6 +16,7 @@ import { AdminBackupController } from "./admin-backup.controller";
 import { AdminUpstreamQuotaController } from "./admin-upstream-quota.controller";
 import { AuditService } from "./audit.service";
 import { ProviderRegistrationService } from "./provider-registration.service";
+import { ModelHealthService } from "./model-health.service";
 
 @Module({
   imports: [BillingModule, KeysModule, CustomersModule],
@@ -32,7 +33,7 @@ import { ProviderRegistrationService } from "./provider-registration.service";
     AdminBackupController,
     AdminUpstreamQuotaController,
   ],
-  providers: [AuditService, ProviderRegistrationService],
-  exports: [AuditService, ProviderRegistrationService],
+  providers: [AuditService, ProviderRegistrationService, ModelHealthService],
+  exports: [AuditService, ProviderRegistrationService, ModelHealthService],
 })
 export class AdminModule {}
