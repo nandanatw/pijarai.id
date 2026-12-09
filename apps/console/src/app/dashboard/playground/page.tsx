@@ -126,7 +126,7 @@ export default function PlaygroundPage() {
     const assistantId = newId();
     const history = [
       ...(active.systemPrompt.trim() ? [{ role: "system" as const, content: active.systemPrompt.trim() }] : []),
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
+      ...messages.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })),
     ];
 
     patchActive((c) => ({
@@ -150,12 +150,38 @@ export default function PlaygroundPage() {
         messages: c.messages.map((m) => (m.id === assistantId ? fn(m) : m)),
       }));
 
+    let eventName = "";
+    let settled = false;
+    let finished = false;
     const handleLine = (line: string) => {
       const trimmed = line.trim();
+      if (!trimmed) {
+        eventName = "";
+        return;
+      }
+      if (trimmed.startsWith("event:")) {
+        eventName = trimmed.slice(6).trim();
+        return;
+      }
       if (!trimmed.startsWith("data:")) return;
       const data = trimmed.slice(5).trim();
-      if (data === "[DONE]" || data === "") return;
+      if (data === "[DONE]") {
+        finished = true;
+        return;
+      }
+      if (!data) return;
       try {
+        if (eventName === "pijarai.billing") {
+          const billing = JSON.parse(data) as NonNullable<ChatMessage["billing"]>;
+          if (typeof billing.requestId === "string" && typeof billing.estimated === "boolean" &&
+            [billing.promptTokens, billing.completionTokens, billing.debitedTokens]
+              .every((value) => Number.isSafeInteger(value) && value >= 0) &&
+            Number.isFinite(billing.multiplier) && billing.multiplier > 0) {
+            settled = true;
+            upd((m) => ({ ...m, billing }));
+          }
+          return;
+        }
         const parsed = JSON.parse(data) as {
           choices?: Array<{ delta?: { content?: string; reasoning_content?: string; reasoning?: string } }>;
           usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
@@ -219,7 +245,14 @@ export default function PlaygroundPage() {
       }
       // Flush any trailing line not terminated by a newline.
       if (buffer) handleLine(buffer);
-      upd((m) => ({ ...m, streaming: false }));
+      upd((m) => ({
+        ...m,
+        streaming: false,
+        ...(!settled || !finished ? {
+          error: true,
+          content: `${m.content}${m.content ? "\n\n" : ""}${t("playground.incompleteReply")}`,
+        } : {}),
+      }));
     } catch (e) {
       if ((e as Error).name === "AbortError") {
         upd((m) => ({ ...m, content: m.content + t("playground.stopped"), streaming: false }));
@@ -461,14 +494,22 @@ export default function PlaygroundPage() {
                     ),
                   }}
                 />
-                {m.usage && (
+                {(m.billing || m.usage) && (
                   <div className="mt-1.5 border-t border-border pt-1.5 text-[11px] text-muted-foreground">
-                    {t("playground.usage", {
+                    {t(m.billing?.estimated ? "playground.estimatedUsage" : "playground.usage", {
                       model: m.model ?? "",
-                      prompt: m.usage.prompt,
-                      completion: m.usage.completion,
-                      total: m.usage.total,
+                      prompt: m.billing?.promptTokens ?? m.usage?.prompt ?? 0,
+                      completion: m.billing?.completionTokens ?? m.usage?.completion ?? 0,
+                      total: m.billing
+                        ? m.billing.promptTokens + m.billing.completionTokens
+                        : m.usage?.total ?? 0,
                     })}
+                    <div>
+                      {m.billing ? t("playground.billing", {
+                        debited: m.billing.debitedTokens,
+                        multiplier: m.billing.multiplier,
+                      }) : t("playground.billingUnavailable")}
+                    </div>
                   </div>
                 )}
                 <div className="mt-1.5 flex gap-2.5 text-xs opacity-0 transition-opacity group-hover:opacity-100">

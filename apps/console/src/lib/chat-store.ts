@@ -9,6 +9,15 @@ export interface ChatMessage {
   reasoning?: string;
   /** Token usage reported for an assistant message. */
   usage?: { prompt: number; completion: number; total: number };
+  /** Final gateway settlement, distinct from upstream token usage. */
+  billing?: {
+    requestId: string;
+    promptTokens: number;
+    completionTokens: number;
+    multiplier: number;
+    estimated: boolean;
+    debitedTokens: number;
+  };
   model?: string;
   error?: boolean;
   /** True while the assistant turn is still streaming. */

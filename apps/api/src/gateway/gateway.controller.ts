@@ -208,6 +208,7 @@ export class GatewayController {
     const vault = await this.vaultFor(auth.customer.id, model.tier);
     const requestId = `req_${randomUUID()}`;
     const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
+    if (body.max_tokens === undefined && body.max_completion_tokens === undefined) body.max_tokens = defaultMaxOutput;
     const { tokens: holdTokens } = this.gateway.estimateHoldTokens(body, model.multiplier, defaultMaxOutput);
     await this.assertMonthlyQuota(vault, holdTokens);
 
@@ -247,6 +248,7 @@ export class GatewayController {
       await this.streamResponse(
         reply, auth, model, body, requestId, startedAt,
         request.headers["origin"] as string | undefined,
+        true,
       );
     } catch (error) {
       await this.billing.release(requestId).catch(() => undefined);
@@ -284,6 +286,7 @@ export class GatewayController {
     const requestId = `req_${randomUUID()}`;
 
     const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
+    if (body.max_tokens === undefined && body.max_completion_tokens === undefined) body.max_tokens = defaultMaxOutput;
     const { tokens: holdTokens } = this.gateway.estimateHoldTokens(
       body,
       model.multiplier,
@@ -358,7 +361,8 @@ export class GatewayController {
     usage: UsageCounts,
     estimated: boolean,
     latencyMs: number,
-  ): Promise<void> {
+  ) {
+    estimated = estimated || usage.estimated === true;
     const computation = this.billing.computeBilling({
       tier: modelTier,
       multiplier,
@@ -390,6 +394,17 @@ export class GatewayController {
         latencyMs,
       },
     });
+    if (debitedTokens < computation.billedTokens) {
+      this.logger.error(`Billing shortfall ${requestId}: requested=${computation.billedTokens} debited=${debitedTokens} shortfall=${computation.billedTokens - debitedTokens}`);
+    }
+    return {
+      requestId,
+      promptTokens: computation.promptTokens,
+      completionTokens: computation.completionTokens,
+      multiplier,
+      estimated,
+      debitedTokens,
+    };
   }
 
   private async streamResponse(
@@ -400,6 +415,7 @@ export class GatewayController {
     requestId: string,
     startedAt: number,
     origin?: string,
+    playground = false,
   ): Promise<void> {
     let usage: UsageCounts | null = null;
     let outputText = "";
@@ -440,7 +456,7 @@ export class GatewayController {
       if (!chunk.done) {
         outputText += extractDeltaText(chunk.data);
         replyAny.write(`data: ${chunk.data}\n\n`);
-      } else {
+      } else if (!playground) {
         replyAny.write("data: [DONE]\n\n");
       }
     };
@@ -469,14 +485,21 @@ export class GatewayController {
       return;
     }
 
-    if (usage) {
-      await this.settle(requestId, model.tier, model.multiplier, usage, false, Date.now() - startedAt);
-    } else {
-      const fallback = this.gateway.estimateUsage(body, outputText);
-      await this.settle(requestId, model.tier, model.multiplier, fallback, true, Date.now() - startedAt);
+    try {
+      const billing = await this.settle(
+        requestId, model.tier, model.multiplier,
+        usage ?? this.gateway.estimateUsage(body, outputText),
+        !usage, Date.now() - startedAt,
+      );
+      if (playground) {
+        // The final debit is known only after settlement, never from raw usage.
+        replyAny.write(`event: pijarai.billing\ndata: ${JSON.stringify(billing)}\n\n`);
+        replyAny.write("data: [DONE]\n\n");
+      }
+      this.metrics.observeRequest("chat", model.upstreamModelId, "success", (Date.now() - startedAt) / 1000);
+    } finally {
+      replyAny.end();
     }
-    this.metrics.observeRequest("chat", model.upstreamModelId, "success", (Date.now() - startedAt) / 1000);
-    replyAny.end();
   }
 
   private async nonStreamResponse(
@@ -560,6 +583,8 @@ export class GatewayController {
     const requestId = `req_${randomUUID()}`;
 
     const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
+    if (label === "responses" && body.max_output_tokens === undefined) body.max_output_tokens = defaultMaxOutput;
+    if (label === "messages" && body.max_tokens === undefined) body.max_tokens = defaultMaxOutput;
     const { tokens: holdTokens } = this.gateway.estimateHoldTokens(
       body as unknown as ChatCompletionRequest,
       model.multiplier,

@@ -330,9 +330,22 @@ export class BillingService {
     cachedTokens: number;
     estimated: boolean;
   }): BillingComputation {
-    const billedTokens = Math.ceil(
-      (input.promptTokens + input.completionTokens) * input.multiplier,
-    );
+    for (const field of ["promptTokens", "completionTokens", "cachedTokens"] as const) {
+      if (!Number.isSafeInteger(input[field]) || input[field] < 0) {
+        throw new RangeError(`${field} must be a nonnegative safe integer`);
+      }
+    }
+    if (!Number.isFinite(input.multiplier) || input.multiplier <= 0) {
+      throw new RangeError("Multiplier must be finite and positive");
+    }
+    const totalTokens = input.promptTokens + input.completionTokens;
+    if (!Number.isSafeInteger(totalTokens)) {
+      throw new RangeError("Total usage exceeds the safe integer range");
+    }
+    const billedTokens = Math.ceil(totalTokens * input.multiplier);
+    if (!Number.isSafeInteger(billedTokens) || billedTokens < 0) {
+      throw new RangeError("Billed tokens exceed the safe integer range");
+    }
     return { ...input, billedTokens };
   }
 }

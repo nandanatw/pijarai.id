@@ -32,6 +32,7 @@ interface NineRouterSettings {
         if (driver === "ninrouter") {
           const nr = config.get<NineRouterSettings>("nineRouter") ?? {};
           return new NineRouterClient({
+            usageBufferTokens: Number(process.env.NINEROUTER_USAGE_BUFFER_TOKENS ?? 0),
             baseUrl: nr.baseUrl ?? process.env.NINEROUTER_BASE_URL ?? "http://localhost:20128",
             cliToken: nr.cliToken ?? (process.env.NINEROUTER_CLI_TOKEN || undefined),
             adminPassword: nr.adminPassword ?? (process.env.NINEROUTER_ADMIN_PASSWORD || undefined),

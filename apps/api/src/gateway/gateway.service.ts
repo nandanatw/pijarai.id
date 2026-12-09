@@ -1,7 +1,9 @@
 import {
+  BadRequestException,
   HttpException,
   HttpStatus,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -166,21 +168,48 @@ export class GatewayService {
 
   /**
    * Upper-bound token estimate for the HOLD.
-   * input  = ceil(JSON.stringify(body).length / 4)
-   * output = max_tokens ?? default
+   * input  = ceil(JSON.stringify(body).length / 4) + estimation buffer
+   * output = largest supplied output limit, or the configured default.
+   * Use the conservative maximum for aliases without assuming upstream precedence.
+   * The caller must forward the default cap when no output limit is supplied.
    */
   estimateHoldTokens(
     request: ChatCompletionRequest,
     multiplier: number,
     defaultMaxOutput: number,
   ): { tokens: number; inputEstimate: number; outputEstimate: number } {
+    if (request.n !== undefined && request.n !== 1) {
+      throw new BadRequestException("Only n=1 is supported for reserved token billing");
+    }
+    if (!Number.isFinite(multiplier) || multiplier <= 0) {
+      throw new InternalServerErrorException("Invalid model multiplier");
+    }
+    let outputEstimate = 0;
+    for (const field of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
+      if (!Object.prototype.hasOwnProperty.call(request, field)) continue;
+      const value = request[field];
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+        throw new BadRequestException(`\`${field}\` must be a positive safe integer`);
+      }
+      outputEstimate = Math.max(outputEstimate, value);
+    }
+    if (outputEstimate === 0) {
+      if (!Number.isSafeInteger(defaultMaxOutput) || defaultMaxOutput <= 0) {
+        throw new InternalServerErrorException("Invalid default output token limit");
+      }
+      outputEstimate = defaultMaxOutput;
+    }
     // Include the same estimation buffer used by `estimateUsage`, so the hold is
-    // a true upper bound for the fallback settle path (otherwise settlement can
-    // exceed the reservation).
+    // not short by that buffer on the fallback settle path.
     const inputEstimate = Math.ceil(JSON.stringify(request).length / 4) + ESTIMATION_BUFFER_TOKENS;
-    const outputEstimate =
-      request.max_tokens ?? request.max_completion_tokens ?? defaultMaxOutput;
-    const tokens = Math.ceil((inputEstimate + outputEstimate) * multiplier);
+    const totalEstimate = inputEstimate + outputEstimate;
+    if (!Number.isSafeInteger(inputEstimate) || inputEstimate < 0 || !Number.isSafeInteger(totalEstimate)) {
+      throw new BadRequestException("Token estimate exceeds the safe integer range");
+    }
+    const tokens = Math.ceil(totalEstimate * multiplier);
+    if (!Number.isSafeInteger(tokens) || tokens < 0) {
+      throw new BadRequestException("Token hold exceeds the safe integer range");
+    }
     return { tokens, inputEstimate, outputEstimate };
   }
 

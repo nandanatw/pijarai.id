@@ -20,6 +20,8 @@ import { NineRouterAuth, type NineRouterAuthOptions } from "./auth";
 import { mapUsageSnapshot } from "./usage-mapper";
 
 export interface NineRouterClientOptions extends NineRouterAuthOptions {
+  /** Verified router-added chat response padding; 0 disables normalization. */
+  usageBufferTokens?: number;
   /** Optional bearer used for the public `/v1` LLM path (mirror keys are passed per-request). */
   defaultMirrorKey?: string;
   timeoutMs?: number;
@@ -58,6 +60,9 @@ export class NineRouterClient implements UpstreamProvider {
   private readonly options: NineRouterClientOptions;
 
   constructor(options: NineRouterClientOptions) {
+    if (!Number.isSafeInteger(options.usageBufferTokens ?? 0) || (options.usageBufferTokens ?? 0) < 0) {
+      throw new Error("Invalid NINEROUTER_USAGE_BUFFER_TOKENS");
+    }
     this.options = options;
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.auth = new NineRouterAuth(options);
@@ -179,8 +184,19 @@ export class NineRouterClient implements UpstreamProvider {
           yield { data: "[DONE]", done: true };
           continue;
         }
-        const usage = extractUsage(data);
-        yield { data, usage, done: false };
+        const normalized = this.normalizeChatUsage(data, true);
+        const usage = extractUsage(normalized);
+        yield { data: normalized, usage, done: false };
+      }
+    }
+    buffer += decoder.decode();
+    const tail = buffer.trim();
+    if (tail.startsWith("data:")) {
+      const data = tail.slice(5).trim();
+      if (data === "[DONE]") yield { data, done: true };
+      else {
+        const normalized = this.normalizeChatUsage(data, true);
+        yield { data: normalized, usage: extractUsage(normalized), done: false };
       }
     }
   }
@@ -203,9 +219,28 @@ export class NineRouterClient implements UpstreamProvider {
       },
       "chat",
     );
-    const body = await this.json<Record<string, unknown>>(response, "chat");
+    const rawBody = await this.json<Record<string, unknown>>(response, "chat");
+    const body = JSON.parse(this.normalizeChatUsage(JSON.stringify(rawBody), false)) as Record<string, unknown>;
     const usage = extractUsage(JSON.stringify(body));
     return { body, usage };
+  }
+
+  private normalizeChatUsage(data: string, streaming: boolean): string {
+    const padding = this.options.usageBufferTokens ?? 0;
+    if (padding === 0) return data;
+    let parsed: { usage?: Record<string, unknown>; choices?: Array<{ finish_reason?: string | null }> };
+    try { parsed = JSON.parse(data); } catch { return data; }
+    const usage = parsed?.usage;
+    // Deployed 9Router pads nonstream responses and finish chunks only. Its
+    // usage-only chunks are unchanged. Estimated counts have ambiguous origins
+    // (including upstream estimates), so never subtract from those blindly.
+    if (!usage || usage.estimated === true || (streaming && !parsed.choices?.[0]?.finish_reason)) return data;
+    const prompt = usage.prompt_tokens;
+    const completion = usage.completion_tokens;
+    if (typeof prompt !== "number" || typeof completion !== "number" || prompt < padding) return data;
+    usage.prompt_tokens = prompt - padding;
+    usage.total_tokens = prompt - padding + completion;
+    return JSON.stringify(parsed);
   }
 
   async proxyJson(options: {
@@ -536,6 +571,7 @@ export function extractUsage(data: string): UsageCounts | null {
       completionTokens,
       cachedTokens,
       totalTokens: total || promptTokens + completionTokens,
+      ...(usage.estimated === true ? { estimated: true } : {}),
     };
   } catch {
     return null;

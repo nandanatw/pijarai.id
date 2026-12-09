@@ -48,4 +48,44 @@ describe("BillingService.computeBilling", () => {
     expect(result.estimated).toBe(true);
     expect(result.billedTokens).toBe(2000);
   });
+
+  const validInput = {
+    tier: TokenTier.REGULAR,
+    multiplier: 1.5,
+    promptTokens: 100,
+    completionTokens: 51,
+    cachedTokens: 10,
+    estimated: false,
+  };
+
+  describe.each(["promptTokens", "completionTokens", "cachedTokens"])("%s validation", (field) => {
+    it.each([-1, 0.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1, "100", null, undefined, true])(
+      "rejects malformed usage %p rather than computing a debit",
+      (value) => {
+        expect(() => service.computeBilling({ ...validInput, [field]: value } as never)).toThrow(RangeError);
+      },
+    );
+  });
+
+  it.each([0, -1, NaN, Infinity, -Infinity, "1", null, undefined])("rejects invalid multiplier %p", (multiplier) => {
+    expect(() => service.computeBilling({ ...validInput, multiplier } as never)).toThrow(RangeError);
+  });
+
+  it("rejects an unsafe usage sum even when a fractional multiplier would reduce it", () => {
+    expect(() => service.computeBilling({ ...validInput, promptTokens: Number.MAX_SAFE_INTEGER, multiplier: 0.5 }))
+      .toThrow(RangeError);
+  });
+
+  it.each([Number.MAX_SAFE_INTEGER, Number.MAX_VALUE])("rejects unsafe debit with multiplier %p", (multiplier) => {
+    expect(() => service.computeBilling({ ...validInput, multiplier })).toThrow(RangeError);
+  });
+
+  it("accepts the largest safe debit without changing pricing", () => {
+    expect(service.computeBilling({ ...validInput, promptTokens: Number.MAX_SAFE_INTEGER, completionTokens: 0, multiplier: 1 }).billedTokens)
+      .toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it("preserves fractional multipliers below one and rounds up", () => {
+    expect(service.computeBilling({ ...validInput, multiplier: 0.5 }).billedTokens).toBe(76);
+  });
 });

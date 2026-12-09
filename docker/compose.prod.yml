@@ -43,6 +43,9 @@ services:
       REDIS_URL: ${REDIS_URL}
       UPSTREAM_DRIVER: ${UPSTREAM_DRIVER:-ninrouter}
       NINEROUTER_BASE_URL: http://nine-router:20128
+      # Verified addBufferToUsage() in the pinned router image: chat responses only.
+      # Re-verify on router upgrades; never subtract a supplier's own charge.
+      NINEROUTER_USAGE_BUFFER_TOKENS: 2000
       BACKUP_DIR: /backups
     volumes:
       # Nightly pg_dump files (written by worker) exposed read-only for admin download.

@@ -6,6 +6,8 @@ export interface UsageCounts {
   completionTokens: number;
   cachedTokens: number;
   totalTokens: number;
+  /** True when counts were estimated upstream, not measured. */
+  estimated?: boolean;
 }
 
 /**
