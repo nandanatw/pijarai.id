@@ -11,6 +11,8 @@ export interface ChatMessage {
   usage?: { prompt: number; completion: number; total: number };
   model?: string;
   error?: boolean;
+  /** True while the assistant turn is still streaming. */
+  streaming?: boolean;
   createdAt: number;
 }
 

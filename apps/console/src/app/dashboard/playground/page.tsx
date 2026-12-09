@@ -134,7 +134,7 @@ export default function PlaygroundPage() {
       title: c.messages.length === 0 && messages[0] ? titleFrom(messages[0].content) : c.title,
       messages: [
         ...c.messages,
-        { id: assistantId, role: "assistant", content: "", model, createdAt: Date.now() },
+        { id: assistantId, role: "assistant", content: "", streaming: true, model, createdAt: Date.now() },
       ],
       updatedAt: Date.now(),
     }));
@@ -202,7 +202,7 @@ export default function PlaygroundPage() {
         } catch {
           /* raw */
         }
-        upd((m) => ({ ...m, content: msg, error: true }));
+        upd((m) => ({ ...m, content: msg, error: true, streaming: false }));
         return;
       }
 
@@ -219,11 +219,12 @@ export default function PlaygroundPage() {
       }
       // Flush any trailing line not terminated by a newline.
       if (buffer) handleLine(buffer);
+      upd((m) => ({ ...m, streaming: false }));
     } catch (e) {
       if ((e as Error).name === "AbortError") {
-        upd((m) => ({ ...m, content: m.content + t("playground.stopped") }));
+        upd((m) => ({ ...m, content: m.content + t("playground.stopped"), streaming: false }));
       } else {
-        upd((m) => ({ ...m, content: m.content || (e as Error).message, error: true }));
+        upd((m) => ({ ...m, content: m.content || (e as Error).message, error: true, streaming: false }));
       }
     } finally {
       abortRef.current = null;
@@ -447,15 +448,16 @@ export default function PlaygroundPage() {
                   </details>
                 )}
                 {/* If the model produced only reasoning (no content), show that
-                    text. If it produced nothing at all, say so instead of an
-                    empty bubble (cx/Codex models often return empty upstream). */}
+                    text. If it produced nothing at all and the turn finished, say
+                    so instead of an empty bubble (cx/Codex models often return
+                    empty upstream). While streaming, keep it empty. */}
                 <div
                   className="md"
                   dangerouslySetInnerHTML={{
                     __html: renderMarkdown(
                       m.content ||
                         m.reasoning ||
-                        (m.role === "assistant" ? t("playground.emptyReply") : ""),
+                        (m.role === "assistant" && !m.streaming ? t("playground.emptyReply") : ""),
                     ),
                   }}
                 />
@@ -470,13 +472,15 @@ export default function PlaygroundPage() {
                   </div>
                 )}
                 <div className="mt-1.5 flex gap-2.5 text-xs opacity-0 transition-opacity group-hover:opacity-100">
-                  <button
-                    type="button"
-                    className="text-primary hover:underline"
-                    onClick={() => void navigator.clipboard?.writeText(m.content)}
-                  >
-                    {t("playground.copy")}
-                  </button>
+                  {m.content && (
+                    <button
+                      type="button"
+                      className="text-primary hover:underline"
+                      onClick={() => void navigator.clipboard?.writeText(m.content)}
+                    >
+                      {t("playground.copy")}
+                    </button>
+                  )}
                   {m.role === "user" && (
                     <button
                       type="button"
