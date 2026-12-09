@@ -94,9 +94,18 @@ class ConnectProviderDto {
   @IsString()
   baseUrl!: string;
 
+  /** Legacy single key — applies to both tiers when the per-tier fields are blank. */
   @IsOptional()
   @IsString()
   secret?: string;
+
+  @IsOptional()
+  @IsString()
+  regularSecret?: string;
+
+  @IsOptional()
+  @IsString()
+  premiumSecret?: string;
 
   @IsOptional()
   @IsString()
@@ -146,7 +155,13 @@ export class AdminProvidersController {
 
   @Post("connect")
   async connect(@CurrentUser() admin: AuthUser, @Body() dto: ConnectProviderDto) {
-    const result = await this.registration.connect(dto.baseUrl, dto.secret, dto.routerAdminPassword);
+    const result = await this.registration.connect({
+      baseUrl: dto.baseUrl,
+      secret: dto.secret,
+      regularSecret: dto.regularSecret,
+      premiumSecret: dto.premiumSecret,
+      routerAdminPassword: dto.routerAdminPassword,
+    });
     try {
       await this.audit.record({
         actorType: "ADMIN",

@@ -26,7 +26,8 @@ export default function AdminProvidersPage() {
   const [health, setHealth] = useState<{ ok: boolean; detail?: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
-  const [secret, setSecret] = useState("");
+  const [regularSecret, setRegularSecret] = useState("");
+  const [premiumSecret, setPremiumSecret] = useState("");
   const [routerAdminPassword, setRouterAdminPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -85,12 +86,14 @@ export default function AdminProvidersPage() {
     setError("");
     setNotice("");
     try {
-      const result = await api.admin.connectProvider(
-        baseUrl.trim(),
-        secret.trim() || undefined,
-        routerAdminPassword || undefined,
-      );
-      setSecret("");
+      const result = await api.admin.connectProvider({
+        baseUrl: baseUrl.trim(),
+        regularSecret: regularSecret.trim() || undefined,
+        premiumSecret: premiumSecret.trim() || undefined,
+        routerAdminPassword: routerAdminPassword || undefined,
+      });
+      setRegularSecret("");
+      setPremiumSecret("");
       setRouterAdminPassword("");
       if (result.errors.length) {
         setError(
@@ -158,18 +161,33 @@ export default function AdminProvidersPage() {
               />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="secret">{t("adminProviders.masterKey")}</Label>
+              <Label htmlFor="regularSecret">{t("adminProviders.regularKey")}</Label>
               <Input
-                id="secret"
+                id="regularSecret"
                 type="password"
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
-                required={!settings?.configured}
+                value={regularSecret}
+                onChange={(e) => setRegularSecret(e.target.value)}
                 autoComplete="new-password"
                 disabled={busy}
                 placeholder={
-                  settings?.configured
-                    ? t("adminProviders.masterKeyPlaceholderKeep")
+                  settings?.tiers.find((t) => t.tier === "REGULAR")?.keyHint
+                    ? `${t("adminProviders.masterKeyPlaceholderKeep")} (${settings.tiers.find((t) => t.tier === "REGULAR")?.keyHint})`
+                    : t("adminProviders.masterKeyPlaceholderNew")
+                }
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="premiumSecret">{t("adminProviders.premiumKey")}</Label>
+              <Input
+                id="premiumSecret"
+                type="password"
+                value={premiumSecret}
+                onChange={(e) => setPremiumSecret(e.target.value)}
+                autoComplete="new-password"
+                disabled={busy}
+                placeholder={
+                  settings?.tiers.find((t) => t.tier === "PREMIUM")?.keyHint
+                    ? `${t("adminProviders.masterKeyPlaceholderKeep")} (${settings.tiers.find((t) => t.tier === "PREMIUM")?.keyHint})`
                     : t("adminProviders.masterKeyPlaceholderNew")
                 }
               />
@@ -203,7 +221,7 @@ export default function AdminProvidersPage() {
 
             <Button
               type="submit"
-              disabled={busy || !settings || !baseUrl.trim() || (!settings.configured && !secret.trim())}
+              disabled={busy || !settings || !baseUrl.trim() || (!settings.configured && !regularSecret.trim() && !premiumSecret.trim())}
             >
               {busy ? t("adminProviders.submitting") : t("adminProviders.submit")}
             </Button>

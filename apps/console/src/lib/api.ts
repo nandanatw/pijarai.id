@@ -394,15 +394,21 @@ export const api = {
         mixedBaseUrls: boolean;
         routerAdminConfigured: boolean;
         configured: boolean;
-        tiers: Array<{ tier: string; configured: boolean; status: string }>;
+        tiers: Array<{ tier: string; configured: boolean; status: string; keyHint: string | null }>;
       }>("/admin/providers/settings"),
-    connectProvider: (baseUrl: string, secret?: string, routerAdminPassword?: string) =>
+    connectProvider: (body: {
+      baseUrl: string;
+      secret?: string;
+      regularSecret?: string;
+      premiumSecret?: string;
+      routerAdminPassword?: string;
+    }) =>
       request<{
         results: Array<{ tier: string; nodeId: string; connectionId: string }>;
         errors: Array<{ tier: string; error: string }>;
       }>("/admin/providers/connect", {
         method: "POST",
-        body: JSON.stringify({ baseUrl, ...(secret ? { secret } : {}), ...(routerAdminPassword ? { routerAdminPassword } : {}) }),
+        body: JSON.stringify(body),
       }),
     providerHealth: () =>
       request<{ ok: boolean; detail?: string }>("/admin/providers/health"),

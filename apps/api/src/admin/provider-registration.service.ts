@@ -70,9 +70,24 @@ export class ProviderRegistrationService {
       where: { kind: ProviderConfigKind.NINEROUTER_ADMIN, tier: null },
       orderBy: { updatedAt: "desc" },
     });
+    const mask = (ciphertext?: string) => {
+      if (!ciphertext) return null;
+      try {
+        const plain = this.crypto.decrypt(ciphertext);
+        if (plain.length <= 8) return `${plain.length} chars`;
+        return `${plain.slice(0, 4)}…${plain.slice(-4)}`;
+      } catch {
+        return null;
+      }
+    };
     const tiers = [TokenTier.REGULAR, TokenTier.PREMIUM].map((tier) => {
       const config = configs.find((c) => c.tier === tier);
-      return { tier, configured: Boolean(config?.valueCiphertext), status: config?.status ?? "unconfigured" };
+      return {
+        tier,
+        configured: Boolean(config?.valueCiphertext),
+        status: config?.status ?? "unconfigured",
+        keyHint: mask(config?.valueCiphertext),
+      };
     });
     const urls = [...new Set(configs.filter((c) => c.tier !== null).map((c) =>
       this.normalizeBaseUrl(c.baseUrl ?? process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com"),
@@ -86,14 +101,26 @@ export class ProviderRegistrationService {
     };
   }
 
-  async connect(baseUrl: string, secret?: string, routerAdminPassword?: string): Promise<RegistrationResult> {
-    const normalizedUrl = this.normalizeBaseUrl(baseUrl);
-    const key = secret?.trim();
-    if (routerAdminPassword) {
+  async connect(input: {
+    baseUrl: string;
+    secret?: string;
+    regularSecret?: string;
+    premiumSecret?: string;
+    routerAdminPassword?: string;
+  }): Promise<RegistrationResult> {
+    const normalizedUrl = this.normalizeBaseUrl(input.baseUrl);
+    // Per-tier keys take precedence; the legacy single `secret` is a fallback
+    // that fills any tier without its own key. This is the fix for the "my key
+    // changed" bug: a single shared key used to overwrite BOTH tiers.
+    const keys: Record<TokenTier, string | undefined> = {
+      [TokenTier.REGULAR]: (input.regularSecret ?? input.secret)?.trim() || undefined,
+      [TokenTier.PREMIUM]: (input.premiumSecret ?? input.secret)?.trim() || undefined,
+    };
+    if (input.routerAdminPassword) {
       try {
         await new NineRouterAuth({
           baseUrl: process.env.NINEROUTER_BASE_URL ?? "http://localhost:20128",
-          adminPassword: routerAdminPassword,
+          adminPassword: input.routerAdminPassword,
         }).getSessionCookie();
       } catch {
         throw new BadRequestException("Tidak dapat login ke 9Router. Periksa password admin 9Router dan koneksi server. Konfigurasi belum diubah.");
@@ -105,13 +132,14 @@ export class ProviderRegistrationService {
         where: { kind: ProviderConfigKind.WEIZEROUTER_MASTER },
       });
       const tiers = [TokenTier.REGULAR, TokenTier.PREMIUM];
-      if (!key && tiers.some((tier) => !configs.find((c) => c.tier === tier)?.valueCiphertext)) {
-        throw new BadRequestException("Masukkan master API key untuk mengonfigurasi kedua tier.");
+      // A tier needs a key when nothing is stored for it yet.
+      if (tiers.some((tier) => !configs.find((c) => c.tier === tier)?.valueCiphertext && !keys[tier])) {
+        throw new BadRequestException("Masukkan master API key untuk tier yang belum terkonfigurasi.");
       }
-      if (routerAdminPassword) {
+      if (input.routerAdminPassword) {
         const where = { kind: ProviderConfigKind.NINEROUTER_ADMIN, tier: null };
         const existing = await tx.providerConfig.findFirst({ where });
-        const data = { valueCiphertext: this.crypto.encrypt(routerAdminPassword), status: "configured" };
+        const data = { valueCiphertext: this.crypto.encrypt(input.routerAdminPassword), status: "configured" };
         if (existing) {
           await tx.providerConfig.updateMany({ where, data });
         } else {
@@ -120,6 +148,7 @@ export class ProviderRegistrationService {
       }
       for (const tier of tiers) {
         const existing = configs.find((c) => c.tier === tier);
+        const key = keys[tier];
         const unchanged = existing &&
           (!key || this.crypto.decrypt(existing.valueCiphertext) === key) &&
           this.normalizeBaseUrl(existing.baseUrl ?? process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com") === normalizedUrl;

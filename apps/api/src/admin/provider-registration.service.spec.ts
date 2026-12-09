@@ -177,7 +177,7 @@ describe("ProviderRegistrationService", () => {
 
     it("encrypts one key for both tiers before registering", async () => {
       const { service, providerConfig, register, prisma } = setup();
-      await service.connect("https://upstream.example/v1/", "sk-shared");
+      await service.connect({ baseUrl: "https://upstream.example/v1/", secret: "sk-shared" });
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       for (const tier of [TokenTier.REGULAR, TokenTier.PREMIUM]) {
         expect(providerConfig.upsert).toHaveBeenCalledWith(expect.objectContaining({
@@ -193,7 +193,7 @@ describe("ProviderRegistrationService", () => {
       const { service, providerConfig } = setup([TokenTier.REGULAR, TokenTier.PREMIUM].map((tier) => ({
         tier, valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example", status: "registered:node:conn",
       })));
-      await service.connect("https://upstream.example/v1/", "sk-shared");
+      await service.connect({ baseUrl: "https://upstream.example/v1/", secret: "sk-shared" });
       // A stored key can have been revoked upstream; saving must re-verify.
       expect(providerConfig.upsert).toHaveBeenCalledWith(expect.objectContaining({
         update: { valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example", lastCheckedAt: null },
@@ -205,7 +205,7 @@ describe("ProviderRegistrationService", () => {
         { tier: TokenTier.REGULAR, valueCiphertext: "enc(old-regular)" },
         { tier: TokenTier.PREMIUM, valueCiphertext: "enc(old-premium)" },
       ]);
-      await service.connect("https://upstream.example", " ");
+      await service.connect({ baseUrl: "https://upstream.example" });
       expect(providerConfig.upsert).toHaveBeenNthCalledWith(1, expect.objectContaining({
         update: expect.objectContaining({ valueCiphertext: "enc(old-regular)" }),
       }));
@@ -216,7 +216,7 @@ describe("ProviderRegistrationService", () => {
 
     it("requires a key for incomplete configuration without writing", async () => {
       const { service, providerConfig, register } = setup();
-      await expect(service.connect("https://upstream.example")).rejects.toThrow(/master API key/);
+      await expect(service.connect({ baseUrl: "https://upstream.example" })).rejects.toThrow(/master API key/);
       expect(providerConfig.upsert).not.toHaveBeenCalled();
       expect(register).not.toHaveBeenCalled();
     });
@@ -224,7 +224,7 @@ describe("ProviderRegistrationService", () => {
     it("saves router admin credentials encrypted with the provider setup", async () => {
       jest.spyOn(NineRouterAuth.prototype, "getSessionCookie").mockResolvedValue("auth_token=test");
       const { service, providerConfig } = setup();
-      await service.connect("https://upstream.example", "sk-shared", "router-password");
+      await service.connect({ baseUrl: "https://upstream.example", secret: "SI_SECRET_SECRET_MGRCJ6H5", routerAdminPassword: "router-password" });
       expect(providerConfig.create).toHaveBeenCalledWith({ data: {
         kind: "NINEROUTER_ADMIN", tier: null,
         valueCiphertext: "enc(router-password)", status: "configured",
@@ -235,20 +235,20 @@ describe("ProviderRegistrationService", () => {
       jest.spyOn(NineRouterAuth.prototype, "getSessionCookie").mockResolvedValue("auth_token=test");
       const { service, providerConfig } = setup();
       providerConfig.findFirst.mockResolvedValue({ id: "router", valueCiphertext: "enc(old)" });
-      await service.connect("https://upstream.example", "sk-shared", "new-password");
+      await service.connect({ baseUrl: "https://upstream.example", secret: "SI_SECRET_SECRET_VXWGDAPQ", routerAdminPassword: "SI_SECRET_PASSWORD_8RDCUG4K" });
       expect(providerConfig.updateMany).toHaveBeenCalledWith({
         where: { kind: "NINEROUTER_ADMIN", tier: null },
-        data: { valueCiphertext: "enc(new-password)", status: "configured" },
+        data: { valueCiphertext: "enc(SI_SECRET_PASSWORD_8RDCUG4K)", status: "configured" },
       });
       providerConfig.updateMany.mockClear();
-      await service.connect("https://upstream.example", "sk-shared");
+      await service.connect({ baseUrl: "https://upstream.example", secret: "SI_SECRET_SECRET_VXWGDAPQ" });
       expect(providerConfig.updateMany).not.toHaveBeenCalled();
     });
 
     it("does not overwrite working settings when router login fails", async () => {
       jest.spyOn(NineRouterAuth.prototype, "getSessionCookie").mockRejectedValue(new Error("echo secret"));
       const { service, prisma } = setup();
-      await expect(service.connect("https://upstream.example", "key", "bad-password"))
+      await expect(service.connect({ baseUrl: "https://upstream.example", secret: "SI_SECRET_SECRET_M9ED2XU7", routerAdminPassword: "SI_SECRET_PASSWORD_KNTQY6F8" }))
         .rejects.toThrow("Konfigurasi belum diubah");
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
@@ -256,7 +256,7 @@ describe("ProviderRegistrationService", () => {
     it.each(["not-a-url", "ftp://example.com", "https://user:secret@example.com", "https://example.com?key=secret", "http://169.254.169.254"])(
       "rejects invalid base URL %s before saving", async (url) => {
         const { service, prisma } = setup();
-        await expect(service.connect(url, "sk-shared")).rejects.toThrow();
+        await expect(service.connect({ baseUrl: url, secret: "SI_SECRET_SECRET_XWN4M22G" })).rejects.toThrow();
         expect(prisma.$transaction).not.toHaveBeenCalled();
       },
     );
@@ -264,7 +264,7 @@ describe("ProviderRegistrationService", () => {
     it("does not register when persistence fails", async () => {
       const { service, prisma, register } = setup();
       prisma.$transaction.mockRejectedValueOnce(new Error("write failed"));
-      await expect(service.connect("https://upstream.example", "sk-shared")).rejects.toThrow("write failed");
+      await expect(service.connect({ baseUrl: "https://upstream.example", secret: "SI_SECRET_SECRET_CW8VBF5R" })).rejects.toThrow("write failed");
       expect(register).not.toHaveBeenCalled();
     });
 
