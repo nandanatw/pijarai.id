@@ -17,6 +17,7 @@ describe("ProviderRegistrationService", () => {
     const creates: Record<string, unknown>[] = [];
     const prisma = {
       providerConfig: {
+        // Return the same config for any tier query (legacy single-config shape).
         findFirst: jest.fn(async () => config),
         update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
           updates.push(data);
@@ -37,6 +38,7 @@ describe("ProviderRegistrationService", () => {
         type: "openai-compatible",
       })),
       createProviderConnection: jest.fn(async () => ({ id: "conn-1", name: "c" })),
+      updateProviderConnectionKey: jest.fn(async () => true),
       ...upstreamOverrides,
     };
     return {
@@ -51,7 +53,7 @@ describe("ProviderRegistrationService", () => {
   it("registers a tier from a stored master key", async () => {
     const { service, upstream, updates } = makeService({
       id: "cfg1",
-      valueCiphertext: "enc(sk-master)",
+      valueCiphertext: "enc(sk-master)", tier: TokenTier.REGULAR,
     });
     const result = await service.registerTier(TokenTier.REGULAR);
     expect(result.nodeId).toBe("node-1");
@@ -84,7 +86,7 @@ describe("ProviderRegistrationService", () => {
 
   it("uses the saved URL without duplicating /v1", async () => {
     const { service, upstream } = makeService({
-      id: "cfg1", valueCiphertext: "enc(sk-master)", baseUrl: "https://upstream.example/v1/",
+      id: "cfg1", valueCiphertext: "enc(sk-master)", baseUrl: "https://upstream.example/v1/", tier: TokenTier.REGULAR,
     });
     await service.registerTier(TokenTier.REGULAR);
     expect(upstream.createProviderNode).toHaveBeenCalledWith(
@@ -111,6 +113,33 @@ describe("ProviderRegistrationService", () => {
     expect(result.errors).toHaveLength(0);
     expect(result.results[0]?.nodeId).toBe("existing-node");
     expect(upstream.createProviderNode).not.toHaveBeenCalled();
+  });
+
+  it("rotates the key on the existing connection when registerAll runs without reuse", async () => {
+    const { service, upstream } = makeService({
+      id: "cfg1", valueCiphertext: "enc(sk-new)", tier: TokenTier.REGULAR,
+      status: "registered:existing-node:existing-connection", baseUrl: "https://upstream.example",
+    });
+    const result = await service.registerAll(false);
+    expect(result.errors).toHaveLength(0);
+    // REGULAR rotates in place: same node/connection, no new node created.
+    const rotated = result.results.find((r) => r.tier === TokenTier.REGULAR);
+    expect(rotated?.nodeId).toBe("existing-node");
+    expect(rotated?.connectionId).toBe("existing-connection");
+    expect(upstream.updateProviderConnectionKey).toHaveBeenCalledWith("existing-connection", "sk-new");
+    expect(upstream.createProviderNode).not.toHaveBeenCalled();
+  });
+
+  it("recreates the node when the remote connection was deleted", async () => {
+    const { service, upstream } = makeService({
+      id: "cfg1", valueCiphertext: "enc(sk-new)", tier: TokenTier.REGULAR,
+      status: "registered:existing-node:existing-connection", baseUrl: "https://upstream.example",
+    });
+    upstream.updateProviderConnectionKey.mockResolvedValue(false);
+    const result = await service.registerAll(false);
+    const regular = result.results.find((r) => r.tier === TokenTier.REGULAR);
+    expect(regular?.nodeId).toBe("node-1");
+    expect(upstream.createProviderNode).toHaveBeenCalled();
   });
 
   it("retries only the tier that was not registered", async () => {
@@ -157,16 +186,17 @@ describe("ProviderRegistrationService", () => {
         }));
       }
       expect(register).toHaveBeenCalledTimes(1);
-      expect(register).toHaveBeenCalledWith(true);
+      expect(register).toHaveBeenCalledWith(false);
     });
 
-    it("preserves registration metadata when the URL and key are unchanged", async () => {
+    it("always re-registers remotely even when the URL and key are unchanged", async () => {
       const { service, providerConfig } = setup([TokenTier.REGULAR, TokenTier.PREMIUM].map((tier) => ({
         tier, valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example", status: "registered:node:conn",
       })));
       await service.connect("https://upstream.example/v1/", "sk-shared");
+      // A stored key can have been revoked upstream; saving must re-verify.
       expect(providerConfig.upsert).toHaveBeenCalledWith(expect.objectContaining({
-        update: { valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example" },
+        update: { valueCiphertext: "enc(sk-shared)", baseUrl: "https://upstream.example", lastCheckedAt: null },
       }));
     });
 

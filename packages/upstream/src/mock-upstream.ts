@@ -432,6 +432,10 @@ export class MockUpstream implements UpstreamProvider {
   async createProviderConnection(input: CreateProviderConnectionInput): Promise<{ id: string; name: string }> {
     return { id: `conn-${randomUUID().slice(0, 8)}`, name: input.name };
   }
+
+  async updateProviderConnectionKey(connectionId: string, _apiKey: string): Promise<boolean> {
+    return connectionId.startsWith("conn-");
+  }
 }
 
 function syntheticEmbedding(text: string): number[] {

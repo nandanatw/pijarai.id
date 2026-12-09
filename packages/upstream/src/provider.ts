@@ -81,4 +81,10 @@ export interface UpstreamProvider {
   createProviderNode(input: CreateProviderNodeInput): Promise<ProviderNode>;
   /** Register a master-key connection under an existing provider node. */
   createProviderConnection(input: CreateProviderConnectionInput): Promise<{ id: string; name: string }>;
+  /**
+   * Replace the API key on an existing provider connection (key rotation without
+   * recreating the node/connection that models point at). Returns false when the
+   * connection no longer exists.
+   */
+  updateProviderConnectionKey(connectionId: string, apiKey: string): Promise<boolean>;
 }

@@ -129,15 +129,26 @@ export class ProviderRegistrationService {
           create: { kind: ProviderConfigKind.WEIZEROUTER_MASTER, tier, valueCiphertext, baseUrl: normalizedUrl, status: "configured" },
           update: {
             valueCiphertext, baseUrl: normalizedUrl,
-            ...(!unchanged ? { status: "configured", lastCheckedAt: null } : {}),
+            // Even when the stored key is unchanged, upstream may have revoked it
+            // (status can be stale). Re-registration is cheap and safe, so clear
+            // lastCheckedAt to force the remote sync below.
+            ...(!unchanged ? { status: "configured", lastCheckedAt: null } : { lastCheckedAt: null }),
           },
         });
       }
     });
-    return this.registerAll(true);
+    // Always re-verify/re-apply remote registration: a stored key can have been
+    // revoked upstream, and registerAll(true) would skip it otherwise.
+    return this.registerAll(false);
   }
 
-  /** Register one tier. Master key must already exist in ProviderConfig. */
+  /**
+   * Register one tier. Master key must already exist in ProviderConfig.
+   *
+   * When the tier was registered before, this ROTATES the key on the existing
+   * connection (PUT /api/providers/:id) instead of creating a new node —
+   * recreating would leave every model pointing at the stale connection.
+   */
   async registerTier(tier: TokenTier, explicitKey?: string): Promise<RegisteredProvider> {
     const config = await this.prisma.providerConfig.findFirst({
       where: { kind: ProviderConfigKind.WEIZEROUTER_MASTER, tier },
@@ -150,27 +161,48 @@ export class ProviderRegistrationService {
     }
 
     const baseUrl = this.normalizeBaseUrl(config?.baseUrl ?? process.env.WEIZEROUTER_BASE_URL ?? "https://weizerouter.com");
-    const prefix = this.prefixFor(tier);
-    const name = this.nodeNameFor(tier);
+    const previous = config?.status?.match(/^registered:([^:]+):([^:]+)$/);
+    const existingNodeId = previous?.[1];
+    const existingConnectionId = previous?.[2];
 
-    // 1. Create the openai-compatible provider node pointing at WeizeRouter.
-    const node = await this.upstream.createProviderNode({
-      name,
-      prefix,
-      baseUrl: `${baseUrl}/v1`,
-      type: "openai-compatible",
-      apiType: "chat",
-    });
+    let nodeId = existingNodeId;
+    let connectionId = existingConnectionId;
 
-    // 2. Attach the master key as a connection under that node.
-    const connection = await this.upstream.createProviderConnection({
-      providerNodeId: node.id,
-      name: `${name} master`,
-      apiKey: masterKey,
-    });
+    if (existingNodeId && existingConnectionId) {
+      // Rotation path: always re-apply the stored key to the existing connection.
+      // Upstream can revoke a key while our stored value stays unchanged, so an
+      // idempotent PUT is safer than assuming the registration still works.
+      const updated = await this.upstream
+        .updateProviderConnectionKey(existingConnectionId, masterKey)
+        .catch(() => false);
+      if (updated) {
+        this.logger.log(`Rotated ${tier} key on connection=${existingConnectionId}`);
+      } else {
+        // Connection was deleted remotely: recreate node + connection.
+        this.logger.warn(`${tier} connection ${existingConnectionId} missing; recreating`);
+        nodeId = undefined;
+        connectionId = undefined;
+      }
+    }
 
-    // 3. Persist the registration result on the config row (status holds ids).
-    const status = `registered:${node.id}:${connection.id}`;
+    if (!nodeId || !connectionId) {
+      const node = await this.upstream.createProviderNode({
+        name: this.nodeNameFor(tier),
+        prefix: this.prefixFor(tier),
+        baseUrl: `${baseUrl}/v1`,
+        type: "openai-compatible",
+        apiType: "chat",
+      });
+      const connection = await this.upstream.createProviderConnection({
+        providerNodeId: node.id,
+        name: `${this.nodeNameFor(tier)} master`,
+        apiKey: masterKey,
+      });
+      nodeId = node.id;
+      connectionId = connection.id;
+    }
+
+    const status = `registered:${nodeId}:${connectionId}`;
     if (config) {
       await this.prisma.providerConfig.update({
         where: { id: config.id },
@@ -188,8 +220,8 @@ export class ProviderRegistrationService {
       });
     }
 
-    this.logger.log(`Registered ${tier}: node=${node.id} connection=${connection.id}`);
-    return { tier, nodeId: node.id, connectionId: connection.id, baseUrl };
+    this.logger.log(`Registered ${tier}: node=${nodeId} connection=${connectionId}`);
+    return { tier, nodeId, connectionId, baseUrl };
   }
 
   /** Register both tiers; returns per-tier results (partial failures reported). */

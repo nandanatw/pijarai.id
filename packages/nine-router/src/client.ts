@@ -483,6 +483,16 @@ export class NineRouterClient implements UpstreamProvider {
     const connection = payload.connection ?? {};
     return { id: String(connection.id ?? ""), name: String(connection.name ?? input.name) };
   }
+
+  async updateProviderConnectionKey(connectionId: string, apiKey: string): Promise<boolean> {
+    const response = await this.adminFetch(`/api/providers/${encodeURIComponent(connectionId)}`, {
+      method: "PUT",
+      body: JSON.stringify({ apiKey }),
+    });
+    if (response.status === 404) return false;
+    await this.json(response, "updateProviderConnectionKey");
+    return true;
+  }
 }
 
 export class UpstreamError extends Error {
