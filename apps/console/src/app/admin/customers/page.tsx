@@ -56,7 +56,14 @@ export default function AdminCustomersPage() {
   const [quota, setQuotaForm] = useState({ tier: "REGULAR", tokens: "" });
   const [busy, setBusy] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
-  const [createForm, setCreateForm] = useState({ email: "", name: "", password: "", apiKeyName: "" });
+  const [createForm, setCreateForm] = useState({
+    email: "",
+    name: "",
+    password: "",
+    apiKeyName: "",
+    initialBalanceTier: "",
+    initialBalanceTokens: "",
+  });
   const [newKey, setNewKey] = useState<{ id: string; key: string; last4: string } | null>(null);
   const [createBusy, setCreateBusy] = useState(false);
 
@@ -168,15 +175,26 @@ export default function AdminCustomersPage() {
     setError("");
     setCreateBusy(true);
     setNewKey(null);
+    const initialBalanceTokens = Number(createForm.initialBalanceTokens);
     try {
       const res = await api.admin.createCustomer({
         email: createForm.email,
         name: createForm.name,
         password: createForm.password,
         ...(createForm.apiKeyName.trim() ? { apiKeyName: createForm.apiKeyName.trim() } : {}),
+        ...(createForm.initialBalanceTier && initialBalanceTokens > 0
+          ? { initialBalanceTier: createForm.initialBalanceTier, initialBalanceTokens }
+          : {}),
       });
       setNewKey(res.apiKey);
-      setCreateForm({ email: "", name: "", password: "", apiKeyName: "" });
+      setCreateForm({
+        email: "",
+        name: "",
+        password: "",
+        apiKeyName: "",
+        initialBalanceTier: "",
+        initialBalanceTokens: "",
+      });
       await refresh();
     } catch (err) {
       setError((err as Error).message);
@@ -236,6 +254,28 @@ export default function AdminCustomersPage() {
                 <Input
                   value={createForm.apiKeyName}
                   onChange={(e) => setCreateForm({ ...createForm, apiKeyName: e.target.value })}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <label className="text-sm">{t("adminCustomers.createInitialTier")}</label>
+                <select
+                  value={createForm.initialBalanceTier}
+                  onChange={(e) => setCreateForm({ ...createForm, initialBalanceTier: e.target.value })}
+                  className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm"
+                >
+                  <option value="">{t("adminCustomers.createInitialNone")}</option>
+                  <option value="REGULAR">REGULAR</option>
+                  <option value="PREMIUM">PREMIUM</option>
+                </select>
+              </div>
+              <div className="grid gap-1.5">
+                <label className="text-sm">{t("adminCustomers.createInitialTokens")}</label>
+                <Input
+                  type="number"
+                  min={1}
+                  disabled={!createForm.initialBalanceTier}
+                  value={createForm.initialBalanceTokens}
+                  onChange={(e) => setCreateForm({ ...createForm, initialBalanceTokens: e.target.value })}
                 />
               </div>
               <div className="sm:col-span-2">
@@ -395,6 +435,7 @@ export default function AdminCustomersPage() {
 
               <div className="flex flex-col gap-2">
                 <h4 className="text-sm font-medium">{t("adminCustomers.quotaTitle")}</h4>
+                <p className="text-xs text-muted-foreground">{t("adminCustomers.quotaHint")}</p>
                 <div className="flex gap-2">
                   <select
                     value={quota.tier}
@@ -419,6 +460,7 @@ export default function AdminCustomersPage() {
 
               <div className="flex flex-col gap-2">
                 <h4 className="text-sm font-medium">{t("adminCustomers.refundTitle")}</h4>
+                <p className="text-xs text-muted-foreground">{t("adminCustomers.balanceHint")}</p>
                 <div className="flex gap-2">
                   <select
                     value={refund.tier}

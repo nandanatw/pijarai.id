@@ -68,6 +68,15 @@ class CreateCustomerDto {
   @IsString()
   @MinLength(1)
   apiKeyName?: string;
+
+  @IsOptional()
+  @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
+  initialBalanceTier?: TokenTier;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  initialBalanceTokens?: number;
 }
 
 @Controller("admin/customers")
@@ -83,7 +92,10 @@ export class AdminCustomersController {
 
   /**
    * Create a customer from the admin panel. The admin vouches for the email, so
-   * the account is created verified. Optionally mint the first API key at once.
+   * the account is created verified. Optionally mint the first API key and/or an
+   * initial token balance (credited as an ADJUSTMENT, so it lands on the ledger
+   * and actually increases the vault — unlike the monthly quota, which is only a
+   * soft cap).
    */
   @Post()
   async create(@CurrentUser() admin: AuthUser, @Body() dto: CreateCustomerDto) {
@@ -95,15 +107,41 @@ export class AdminCustomersController {
     const apiKey = dto.apiKeyName
       ? await this.keys.create(customer.id, dto.apiKeyName).catch(() => null)
       : null;
+
+    let initialBalanceAfter: number | null = null;
+    if (dto.initialBalanceTier && dto.initialBalanceTokens && dto.initialBalanceTokens > 0) {
+      const vault = await this.prisma.tokenVault.findUnique({
+        where: { customerId_tier: { customerId: customer.id, tier: dto.initialBalanceTier } },
+      });
+      if (!vault) throw new NotFoundException("Vault not found");
+      const result = await this.billing.credit({
+        customerId: customer.id,
+        vaultId: vault.id,
+        tier: dto.initialBalanceTier,
+        tokens: dto.initialBalanceTokens,
+        type: "ADJUSTMENT",
+        idempotencyKey: `staff:${admin.id}:create:${customer.id}:${dto.initialBalanceTier}`,
+        auditAction: "FINANCE_ADJUST",
+        actorType: "ADMIN",
+        adminId: admin.id,
+        reason: "Saldo awal (dibuat admin)",
+      });
+      initialBalanceAfter = Number(result.balanceAfter);
+    }
+
     await this.audit.record({
       actorType: "ADMIN",
       actorId: admin.id,
       action: "CUSTOMER_CREATE",
       entity: "Customer",
       entityId: customer.id,
-      after: { email: customer.email, apiKeyCreated: Boolean(apiKey) },
+      after: {
+        email: customer.email,
+        apiKeyCreated: Boolean(apiKey),
+        initialBalance: initialBalanceAfter,
+      },
     });
-    return { ...customer, apiKey };
+    return { ...customer, apiKey, initialBalanceAfter };
   }
 
   /** (Re)provision the customer's upstream mirror key — needed before gateway use. */
