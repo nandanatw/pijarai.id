@@ -50,6 +50,10 @@ export class JwtAuthGuard implements CanActivate {
     }>();
     const requiredRoles = this.reflector.getAllAndOverride<CustomerRole[]>(ROLES_KEY, [context.getHandler(), context.getClass()]);
     if (requiredRoles?.includes(CustomerRole.ADMIN)) {
+      // Fail closed: any state-changing admin request must carry the exact
+      // trusted Origin, even when the header is absent (a captured cookie must
+      // not skip the origin gate). Safe methods are only checked when they send
+      // an Origin, so plain navigations still work.
       if (!['GET','HEAD','OPTIONS'].includes(request.method) || request.headers.origin !== undefined) this.staff.requireOrigin(request.headers.origin);
       request.user = await this.staff.authenticate(request.headers.cookie);
       context.switchToHttp().getResponse().header('Cache-Control','no-store');
