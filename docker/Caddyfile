@@ -8,11 +8,12 @@ api.pijarai.id {
 	reverse_proxy api:3001
 }
 
+# Both hosts serve the console during the rename window, so no deploy can point
+# users at a hostname whose DNS does not exist yet. Once dashboard.pijarai.id
+# resolves publicly, flip this block to a redirect and keep dashboard serving.
 console.pijarai.id {
-	# Legacy host: the console now lives at dashboard.pijarai.id. Keep old links
-	# working with a permanent redirect instead of serving a second origin (a
-	# second origin would also break the exact STAFF_CONSOLE_ORIGIN check).
-	redir https://dashboard.pijarai.id{uri} permanent
+	encode gzip
+	reverse_proxy console:3002
 }
 
 dashboard.pijarai.id {
@@ -32,6 +33,6 @@ pijarai.id {
 		reverse_proxy console:3002
 	}
 	handle {
-		redir https://dashboard.pijarai.id{uri} permanent
+		redir https://console.pijarai.id{uri} permanent
 	}
 }

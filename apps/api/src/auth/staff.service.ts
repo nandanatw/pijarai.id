@@ -23,7 +23,14 @@ export class StaffService {
 
   requireOrigin(origin?: string) {
     const trusted = this.config.get<string>('STAFF_CONSOLE_ORIGIN');
-    if (!trusted || !trusted.startsWith('https://') || origin !== trusted) throw new ForbiddenException('Untrusted console origin');
+    if (!trusted || !trusted.startsWith('https://')) throw new ForbiddenException('Untrusted console origin');
+    // A host rename (e.g. console.pijarai.id -> dashboard.pijarai.id) needs a
+    // window where both hosts are accepted: the API can be healthy and the new
+    // env applied while DNS for the new host is still propagating. Only exact
+    // origins listed here are accepted; never a prefix or suffix match.
+    const legacy = this.config.get<string>('STAFF_CONSOLE_LEGACY_ORIGIN');
+    const allowed = [trusted, ...(legacy ? [legacy] : [])].filter((value) => value.startsWith('https://'));
+    if (!allowed.includes(origin ?? '')) throw new ForbiddenException('Untrusted console origin');
   }
 
   async login(email: string, password: string, ip = 'unknown') {

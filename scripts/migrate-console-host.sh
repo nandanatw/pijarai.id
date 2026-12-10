@@ -49,25 +49,30 @@ write_key() {
 
 changed=0
 
-# STAFF_CONSOLE_ORIGIN must be the single exact origin Caddy proxies to console.
+# STAFF_CONSOLE_ORIGIN is the primary origin the API expects. During the rename
+# window both hosts are served, so the guard must also accept the legacy one
+# (STAFF_CONSOLE_LEGACY_ORIGIN) until the old DNS is retired.
 staff=$(read_key STAFF_CONSOLE_ORIGIN)
-if [[ "$staff" == "$LEGACY_ORIGIN" ]]; then
-  backup_once
-  write_key STAFF_CONSOLE_ORIGIN "$NEW_ORIGIN"
-  changed=1
-elif [[ -z "$staff" ]]; then
+if [[ "$staff" == "$LEGACY_ORIGIN" || -z "$staff" ]]; then
   backup_once
   write_key STAFF_CONSOLE_ORIGIN "$NEW_ORIGIN"
   changed=1
 fi
 
-# CORS_ORIGINS is a comma-separated list: swap the legacy token, keep the rest,
-# and drop duplicates that the swap may create.
+legacy=$(read_key STAFF_CONSOLE_LEGACY_ORIGIN)
+if [[ "$legacy" != "$LEGACY_ORIGIN" ]]; then
+  backup_once
+  write_key STAFF_CONSOLE_LEGACY_ORIGIN "$LEGACY_ORIGIN"
+  changed=1
+fi
+
+# CORS_ORIGINS is a comma-separated list. Both hosts may serve the console during
+# the rename window, so ADD the new origin but keep the legacy one until its DNS
+# is retired. Dropping it early breaks whichever host users are still on.
 cors=$(read_key CORS_ORIGINS)
 if [[ -n "$cors" ]]; then
-  swapped=${cors//$LEGACY_ORIGIN/$NEW_ORIGIN}
   deduped=""
-  IFS=',' read -ra parts <<< "$swapped"
+  IFS=',' read -ra parts <<< "$cors"
   for part in "${parts[@]}"; do
     part=$(printf '%s' "$part" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [[ -z "$part" ]] && continue
@@ -76,10 +81,12 @@ if [[ -n "$cors" ]]; then
       *) deduped=${deduped:+$deduped,}$part ;;
     esac
   done
-  case ",$deduped," in
-    *",$NEW_ORIGIN,"*) ;;
-    *) deduped=${deduped:+$deduped,}$NEW_ORIGIN ;;
-  esac
+  for origin in "$NEW_ORIGIN" "$LEGACY_ORIGIN"; do
+    case ",$deduped," in
+      *",$origin,"*) ;;
+      *) deduped=${deduped:+$deduped,}$origin ;;
+    esac
+  done
   if [[ "$deduped" != "$cors" ]]; then
     backup_once
     write_key CORS_ORIGINS "$deduped"

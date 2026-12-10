@@ -26,7 +26,9 @@ const CAPABILITIES = [
 ] as const;
 
 export default function HomePage() {
-  const consoleUrl = (process.env.NEXT_PUBLIC_CONSOLE_URL ?? (process.env.NODE_ENV === "development" ? "" : "https://dashboard.pijarai.id")).replace(/\/$/, "");
+  // On the apex the console is same-origin (Caddy proxies it), so links must stay
+  // relative. Only use an absolute URL when the storefront is served separately.
+  const consoleUrl = (process.env.NEXT_PUBLIC_CONSOLE_URL ?? "").replace(/\/$/, "");
   const docsUrl = process.env.NEXT_PUBLIC_DOCS_URL ?? "https://docs.pijarai.id";
 
   return (

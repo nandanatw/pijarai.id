@@ -103,7 +103,6 @@ services:
       dockerfile: docker/console.Dockerfile
       args:
         API_BASE_URL: https://api.pijarai.id
-        CONSOLE_BASE_URL: https://dashboard.pijarai.id
         NPM_REGISTRY: ${NPM_REGISTRY:-}
     restart: unless-stopped
     environment:

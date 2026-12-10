@@ -55,15 +55,28 @@ CONSOLE_HOSTS=$(awk '
 ' "$CADDYFILE" | sort -u)
 
 if ! grep -qx "$host" <<< "$CONSOLE_HOSTS"; then
-  echo "check-origins: $host is not a console proxy host in $CADDYFILE" >&2
+  echo "check-origins: FAIL - $host is not a console proxy host in $CADDYFILE" >&2
   echo "check-origins: console proxy hosts found:" >&2
   if [[ -n "$CONSOLE_HOSTS" ]]; then
     sed 's/^/  - /' <<< "$CONSOLE_HOSTS" >&2
   else
     echo "  (none)" >&2
   fi
-  echo "check-origins: update STAFF_CONSOLE_ORIGIN and CORS_ORIGINS in .env to the correct host" >&2
+  echo "check-origins: set STAFF_CONSOLE_ORIGIN and CORS_ORIGINS to a host Caddy proxies to console" >&2
   exit 1
 fi
+
+# While both hosts are served, the API must accept both or one of them breaks.
+while IFS= read -r other; do
+  [[ -z "$other" || "$other" == "$host" ]] && continue
+  case ",$CORS_ORIGINS," in
+    *",https://$other,"*) ;;
+    *)
+      echo "check-origins: WARN - $other serves the console but https://$other is not in CORS_ORIGINS" >&2
+      echo "check-origins: during a dual-host window add both origins, or the unlisted host will fail CORS" >&2
+      exit 1
+      ;;
+  esac
+done <<< "$CONSOLE_HOSTS"
 
 echo "check-origins: OK ($STAFF_ORIGIN proxies to console in $CADDYFILE)"
