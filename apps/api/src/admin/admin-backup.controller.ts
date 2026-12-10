@@ -11,8 +11,8 @@ import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import type { FastifyReply } from "fastify";
 import type { Queue } from "bullmq";
-import { CustomerRole } from "@pijarai/types";
-import { Roles } from "../auth/auth.guard";
+import { CustomerRole, StaffPermission } from "@pijarai/types";
+import { RequirePermission, Roles } from "../auth/auth.guard";
 import { JobName } from "../jobs/queue.constants";
 import { JOBS_QUEUE_TOKEN } from "../jobs/queue.module";
 
@@ -29,6 +29,7 @@ const BACKUP_NAME = /^pijarai-[0-9A-Za-z._-]+\.sql$/;
  */
 @Controller("admin/backups")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.BACKUPS_MANAGE)
 export class AdminBackupController {
   constructor(@Inject(JOBS_QUEUE_TOKEN) private readonly queue: Queue) {}
 

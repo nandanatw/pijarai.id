@@ -24,4 +24,18 @@ describe("MetricsService", () => {
     const text = await metrics.scrape();
     expect(text).toContain("process_cpu_seconds_total");
   });
+
+  it("exposes staff auth and denial counters", async () => {
+    const metrics = new MetricsService(diskStub);
+    metrics.recordStaffAuth("login", "failure");
+    metrics.recordStaffAuth("lockout", "failure");
+    metrics.recordStaffDenied("permission");
+    metrics.recordStaffDenied("origin");
+
+    const text = await metrics.scrape();
+    expect(text).toContain('pijarai_staff_auth_events_total{event="login",outcome="failure"} 1');
+    expect(text).toContain('pijarai_staff_auth_events_total{event="lockout",outcome="failure"} 1');
+    expect(text).toContain('pijarai_staff_permission_denied_total{reason="permission"} 1');
+    expect(text).toContain('pijarai_staff_permission_denied_total{reason="origin"} 1');
+  });
 });

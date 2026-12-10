@@ -7,6 +7,10 @@ export interface AuthUser {
   name: string;
   role: CustomerRole;
   status: CustomerStatus;
+  /** Staff only: "owner" bypasses the permission check, "staff" is checked. */
+  staffRole?: "owner" | "staff";
+  /** Staff only: granted permission keys. */
+  permissions?: string[];
 }
 
 export interface CustomerSummary {

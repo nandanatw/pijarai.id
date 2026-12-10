@@ -1,8 +1,8 @@
 import { Controller, Get, Param, Query, Res } from "@nestjs/common";
 import type { FastifyReply } from "fastify";
-import { CustomerRole, TokenTier, type AuthUser } from "@pijarai/types";
+import { CustomerRole, StaffPermission, TokenTier, type AuthUser } from "@pijarai/types";
 import { PrismaService } from "../prisma";
-import { CurrentUser, Roles } from "../auth/auth.guard";
+import { CurrentUser, RequirePermission, Roles } from "../auth/auth.guard";
 
 @Controller("me/usage")
 export class UsageController {
@@ -167,6 +167,7 @@ export class UsageController {
 
 @Controller("admin/customers")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.CUSTOMERS_MANAGE)
 export class AdminUsageController {
   constructor(private readonly prisma: PrismaService) {}
 

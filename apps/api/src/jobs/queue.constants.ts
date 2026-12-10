@@ -5,6 +5,7 @@ export enum JobName {
   EXPIRE_HOLDS = "expire-holds",
   BACKUP = "backup",
   RETENTION = "retention",
+  STAFF_SESSION_CLEANUP = "staff-session-cleanup",
 }
 
 export interface JobPayloads {
@@ -12,4 +13,5 @@ export interface JobPayloads {
   [JobName.EXPIRE_HOLDS]: Record<string, never>;
   [JobName.BACKUP]: Record<string, never>;
   [JobName.RETENTION]: Record<string, never>;
+  [JobName.STAFF_SESSION_CLEANUP]: Record<string, never>;
 }

@@ -97,3 +97,24 @@ export enum WebhookProcessStatus {
   REJECTED = "REJECTED",
   FAILED = "FAILED",
 }
+
+/**
+ * Explicit staff permissions. Least privilege: a new staff account starts with
+ * none of these and an owner grants them deliberately. `finance.mutate`,
+ * `providers.manage`, and `customers.manage` cover money and secret rotation.
+ */
+export enum StaffPermission {
+  FINANCE_READ = "finance.read",
+  FINANCE_MUTATE = "finance.mutate",
+  MODELS_MANAGE = "models.manage",
+  PROVIDERS_MANAGE = "providers.manage",
+  SUPPORT_MANAGE = "support.manage",
+  CUSTOMERS_MANAGE = "customers.manage",
+  AUDIT_READ = "audit.read",
+  BACKUPS_MANAGE = "backups.manage",
+  QUOTA_MANAGE = "quota.manage",
+  RECONCILIATION_READ = "reconciliation.read",
+}
+
+export const ALL_STAFF_PERMISSIONS: StaffPermission[] = Object.values(StaffPermission);
+

@@ -12,10 +12,10 @@ import {
   Query,
 } from "@nestjs/common";
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
-import { CustomerRole, ProviderConfigKind, TokenTier, type AuthUser } from "@pijarai/types";
+import { CustomerRole, ProviderConfigKind, StaffPermission, TokenTier, type AuthUser } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 import { CryptoService } from "../common/crypto.service";
-import { CurrentUser, Roles } from "../auth/auth.guard";
+import { CurrentUser, RequirePermission, Roles } from "../auth/auth.guard";
 import { AuditService } from "./audit.service";
 import { ProviderRegistrationService } from "./provider-registration.service";
 import { UPSTREAM_PROVIDER } from "../upstream/upstream.module";
@@ -47,6 +47,7 @@ class UpsertPackageDto {
 
 @Controller("admin/packages")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.FINANCE_READ)
 export class AdminPackagesController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -58,6 +59,7 @@ export class AdminPackagesController {
   }
 
   @Post()
+  @RequirePermission(StaffPermission.FINANCE_MUTATE)
   async create(@Body() dto: UpsertPackageDto) {
     return this.prisma.tokenPackage.create({
       data: {
@@ -72,6 +74,7 @@ export class AdminPackagesController {
   }
 
   @Patch(":id")
+  @RequirePermission(StaffPermission.FINANCE_MUTATE)
   async update(
     @Param("id") id: string,
     @Body() dto: Partial<UpsertPackageDto>,
@@ -126,6 +129,7 @@ class UpsertProviderDto {
 
 @Controller("admin/providers")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.PROVIDERS_MANAGE)
 export class AdminProvidersController {
   private readonly logger = new Logger(AdminProvidersController.name);
 
@@ -265,6 +269,7 @@ export class AdminProvidersController {
 
 @Controller("admin/reconciliation")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.RECONCILIATION_READ)
 export class AdminReconciliationController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -291,6 +296,7 @@ export class AdminReconciliationController {
 
 @Controller("admin/support")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.SUPPORT_MANAGE)
 export class AdminSupportController {
   constructor(private readonly prisma: PrismaService) {}
 

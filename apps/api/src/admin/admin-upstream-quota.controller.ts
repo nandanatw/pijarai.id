@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, Param } from "@nestjs/common";
 import { IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
-import { CustomerRole, TokenTier, type AuthUser } from "@pijarai/types";
-import { CurrentUser, Roles } from "../auth/auth.guard";
+import { CustomerRole, StaffPermission, TokenTier, type AuthUser } from "@pijarai/types";
+import { CurrentUser, RequirePermission, Roles } from "../auth/auth.guard";
 import { AuditService } from "./audit.service";
 import { UpstreamQuotaService } from "../quota/upstream-quota.service";
 
@@ -30,6 +30,7 @@ class SetBalanceDto {
  */
 @Controller("admin/upstream-quota")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.QUOTA_MANAGE)
 export class AdminUpstreamQuotaController {
   constructor(
     private readonly quota: UpstreamQuotaService,

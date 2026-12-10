@@ -5,13 +5,14 @@ import { HoldsService } from "./holds.service";
 import { BackupService } from "./backup.service";
 import { RetentionService } from "./retention.service";
 import { JobsProcessor } from "./jobs.processor";
+import { AuthModule } from "../auth/auth.module";
 
 /**
  * Consumer side: runs the BullMQ worker and the domain job services. Imported
  * ONLY by WorkerModule, never by the HTTP app.
  */
 @Module({
-  imports: [QueueModule],
+  imports: [QueueModule, AuthModule],
   providers: [ReconciliationService, HoldsService, BackupService, RetentionService, JobsProcessor],
   exports: [ReconciliationService, BackupService],
 })

@@ -59,6 +59,20 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  readonly staffAuthEvents = new Counter({
+    name: "pijarai_staff_auth_events_total",
+    help: "Staff authentication events by type/outcome",
+    labelNames: ["event", "outcome"] as const,
+    registers: [this.registry],
+  });
+
+  readonly staffPermissionDenied = new Counter({
+    name: "pijarai_staff_permission_denied_total",
+    help: "Staff admin requests denied by permission or origin gate",
+    labelNames: ["reason"] as const,
+    registers: [this.registry],
+  });
+
   constructor(private readonly disk: DiskService) {
     collectDefaultMetrics({ register: this.registry });
   }
@@ -75,6 +89,14 @@ export class MetricsService {
 
   recordBilled(tier: string, estimated: boolean, tokens: number): void {
     this.billedTokens.inc({ tier, estimated: String(estimated) }, tokens);
+  }
+
+  recordStaffAuth(event: "login" | "lockout" | "logout" | "revoke", outcome: "success" | "failure"): void {
+    this.staffAuthEvents.inc({ event, outcome });
+  }
+
+  recordStaffDenied(reason: "permission" | "origin"): void {
+    this.staffPermissionDenied.inc({ reason });
   }
 
   async scrape(): Promise<string> {

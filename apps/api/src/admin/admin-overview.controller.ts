@@ -1,9 +1,9 @@
 import { Controller, Get, Query } from "@nestjs/common";
-import { CustomerRole, CustomerStatus } from "@pijarai/types";
+import { CustomerRole, CustomerStatus, StaffPermission } from "@pijarai/types";
 // Admin accounts are excluded from the customer list by default (role=CUSTOMER).
 import { PrismaService } from "../prisma";
 import { DiskService } from "../common/disk.service";
-import { Roles } from "../auth/auth.guard";
+import { RequirePermission, Roles } from "../auth/auth.guard";
 
 @Controller("admin")
 @Roles(CustomerRole.ADMIN)
@@ -14,6 +14,7 @@ export class AdminOverviewController {
   ) {}
 
   @Get("overview")
+  @RequirePermission(StaffPermission.FINANCE_READ)
   async overview() {
     const [customers, activeCustomers, depositsPaid, models] = await Promise.all([
       this.prisma.customer.count(),
@@ -85,6 +86,7 @@ export class AdminOverviewController {
   }
 
   @Get("customers")
+  @RequirePermission(StaffPermission.CUSTOMERS_MANAGE)
   async customers(
     @Query("q") q?: string,
     @Query("status") status?: string,

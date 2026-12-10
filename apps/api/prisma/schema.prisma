@@ -117,6 +117,10 @@ model StaffAccount {
   name String
   passwordHash String
   enabled Boolean @default(true)
+  /// "owner" is the bootstrap account with every permission; "staff" is least privilege.
+  role String @default("staff")
+  /// Explicit permission keys (see StaffPermission). Empty = no staff mutation rights.
+  permissions String[] @default([])
   sessions StaffSession[]
 }
 
@@ -126,7 +130,9 @@ model StaffSession {
   staff StaffAccount @relation(fields: [staffId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   revokedAt DateTime?
+  createdAt DateTime @default(now())
   @@index([staffId])
+  @@index([expiresAt])
 }
 
 model Customer {
@@ -418,6 +424,8 @@ model AuditLog {
 
   @@index([entity, entityId])
   @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@index([action, createdAt])
 }
 
 // ── Support ──────────────────────────────────────────────────

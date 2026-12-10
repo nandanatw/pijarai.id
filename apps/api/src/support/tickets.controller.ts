@@ -10,12 +10,13 @@ import {
 import { IsIn, IsString, MinLength } from "class-validator";
 import {
   CustomerRole,
+  StaffPermission,
   SupportTicketPriority,
   SupportTicketStatus,
   type AuthUser,
 } from "@pijarai/types";
 import { PrismaService } from "../prisma";
-import { CurrentUser, Roles } from "../auth/auth.guard";
+import { CurrentUser, RequirePermission, Roles } from "../auth/auth.guard";
 
 class CreateTicketDto {
   @IsString()
@@ -121,6 +122,7 @@ export class TicketsController {
 
 @Controller("admin/support")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.SUPPORT_MANAGE)
 export class AdminTicketsController {
   constructor(private readonly prisma: PrismaService) {}
 

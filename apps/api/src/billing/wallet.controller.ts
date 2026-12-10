@@ -1,7 +1,7 @@
 import { Controller, Get, Param } from "@nestjs/common";
-import { CustomerRole, type AuthUser } from "@pijarai/types";
+import { CustomerRole, StaffPermission, type AuthUser } from "@pijarai/types";
 import { BillingService } from "./billing.service";
-import { CurrentUser, Roles } from "../auth/auth.guard";
+import { CurrentUser, RequirePermission, Roles } from "../auth/auth.guard";
 
 @Controller("me/wallet")
 export class WalletController {
@@ -16,6 +16,7 @@ export class WalletController {
 
 @Controller("admin/customers")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.CUSTOMERS_MANAGE)
 export class AdminWalletController {
   constructor(private readonly billing: BillingService) {}
 

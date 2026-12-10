@@ -13,6 +13,7 @@ import { IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Min, MinLength } fr
 import {
   CustomerRole,
   CustomerStatus,
+  StaffPermission,
   TokenTier,
   type AuthUser,
 } from "@pijarai/types";
@@ -20,7 +21,7 @@ import { PrismaService } from "../prisma";
 import { BillingService } from "../billing/billing.service";
 import { KeysService } from "../keys/keys.service";
 import { CustomersService } from "../customers/customers.service";
-import { CurrentUser, Roles } from "../auth/auth.guard";
+import { CurrentUser, denyStaffPermission, hasStaffPermission, RequirePermission, Roles } from "../auth/auth.guard";
 import { AuditService } from "./audit.service";
 
 class SetStatusDto {
@@ -81,6 +82,7 @@ class CreateCustomerDto {
 
 @Controller("admin/customers")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.CUSTOMERS_MANAGE)
 export class AdminCustomersController {
   constructor(
     private readonly prisma: PrismaService,
@@ -99,6 +101,11 @@ export class AdminCustomersController {
    */
   @Post()
   async create(@CurrentUser() admin: AuthUser, @Body() dto: CreateCustomerDto) {
+    // Creating a customer is a customers.manage action, but minting an initial
+    // balance is a money mutation and needs the explicit finance permission.
+    if (dto.initialBalanceTokens && dto.initialBalanceTokens > 0 && !hasStaffPermission(admin, StaffPermission.FINANCE_MUTATE)) {
+      denyStaffPermission();
+    }
     const customer = await this.customers.registerByAdmin({
       email: dto.email,
       name: dto.name,
@@ -277,6 +284,7 @@ export class AdminCustomersController {
 
   /** Refund = credit back to a vault (recorded as REFUND in the ledger). */
   @Post(":id/refund")
+  @RequirePermission(StaffPermission.FINANCE_MUTATE)
   async refund(
     @CurrentUser() admin: AuthUser,
     @Param("id") id: string,
@@ -304,6 +312,7 @@ export class AdminCustomersController {
 
 @Controller("admin/audit")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.AUDIT_READ)
 export class AdminAuditController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -311,14 +320,23 @@ export class AdminAuditController {
   async list(
     @Query("entity") entity?: string,
     @Query("actorId") actorId?: string,
+    @Query("action") action?: string,
+    @Query("from") from?: string,
+    @Query("to") to?: string,
     @Query("page") page = "1",
     @Query("pageSize") pageSize = "50",
   ) {
     const take = Math.min(Number(pageSize) || 50, 200);
     const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
+    const fromDate = parseAuditDate(from);
+    const toDate = parseAuditDate(to);
     const where = {
       ...(entity ? { entity } : {}),
       ...(actorId ? { actorId } : {}),
+      ...(action ? { action } : {}),
+      ...(fromDate || toDate
+        ? { createdAt: { ...(fromDate ? { gte: fromDate } : {}), ...(toDate ? { lte: toDate } : {}) } }
+        : {}),
     };
     const [items, total] = await Promise.all([
       this.prisma.auditLog.findMany({ where, take, skip, orderBy: { createdAt: "desc" } }),
@@ -339,4 +357,10 @@ export class AdminAuditController {
       pageSize: take,
     };
   }
+}
+
+function parseAuditDate(value?: string): Date | undefined {
+  if (!value) return undefined;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }

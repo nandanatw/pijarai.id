@@ -1,9 +1,9 @@
 import { Body, Controller, Get, NotFoundException, Param, Post, Query } from "@nestjs/common";
 import { IsIn, IsInt, IsString, IsUUID, Min } from "class-validator";
-import { TokenTier, CustomerRole, type AuthUser } from "@pijarai/types";
+import { TokenTier, CustomerRole, StaffPermission, type AuthUser } from "@pijarai/types";
 import { PrismaService } from "../prisma";
 import { BillingService } from "../billing/billing.service";
-import { CurrentUser, Roles } from "../auth/auth.guard";
+import { CurrentUser, RequirePermission, Roles } from "../auth/auth.guard";
 
 class AdjustDto {
   @IsUUID("4")
@@ -32,6 +32,7 @@ export class AdminFinanceController {
   ) {}
 
   @Post("customers/:id/adjust")
+  @RequirePermission(StaffPermission.FINANCE_MUTATE)
   async adjust(
     @CurrentUser() admin: AuthUser,
     @Param("id") customerId: string,
@@ -61,6 +62,7 @@ export class AdminFinanceController {
 
   /** Paginated, filterable view of the append-only token ledger. */
   @Get("ledger")
+  @RequirePermission(StaffPermission.FINANCE_READ)
   async ledger(
     @Query("tier") tier?: string,
     @Query("customerId") customerId?: string,
@@ -108,6 +110,7 @@ export class AdminFinanceController {
 
   /** All deposits across customers, with revenue summary. */
   @Get("deposits")
+  @RequirePermission(StaffPermission.FINANCE_READ)
   async deposits(
     @Query("status") status?: string,
     @Query("page") page = "1",

@@ -1,10 +1,10 @@
 import { Body, Controller, Delete, Get, Inject, Param, Patch, Post } from "@nestjs/common";
 import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, Min } from "class-validator";
-import { CustomerRole, TokenTier } from "@pijarai/types";
+import { CustomerRole, StaffPermission, TokenTier } from "@pijarai/types";
 import type { UpstreamProvider } from "@pijarai/upstream";
 import { PrismaService } from "../prisma";
 import { UPSTREAM_PROVIDER } from "../upstream/upstream.module";
-import { Roles } from "../auth/auth.guard";
+import { RequirePermission, Roles } from "../auth/auth.guard";
 import { ModelHealthService } from "./model-health.service";
 
 class UpdateModelDto {
@@ -28,6 +28,7 @@ class UpdateModelDto {
 
 @Controller("admin/models")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.MODELS_MANAGE)
 export class AdminModelsController {
   constructor(
     private readonly prisma: PrismaService,

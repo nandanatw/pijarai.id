@@ -144,8 +144,14 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
 export const api = {
   staff: {
     login: (email: string, password: string) => request("/staff/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
-    me: () => request<{ email: string; role: string; status: string }>("/staff/auth/me"),
+    me: () => request<{ email: string; role: string; status: string; staffRole?: string; permissions?: string[] }>("/staff/auth/me"),
     logout: () => request("/staff/auth/logout", { method: "POST" }),
+    sessions: () =>
+      request<Array<{ createdAt: string; expiresAt: string; current: boolean }>>("/staff/auth/sessions"),
+    revokeOtherSessions: () =>
+      request<{ revoked: number }>("/staff/auth/sessions/revoke-others", { method: "POST" }),
+    revokeAllSessions: () =>
+      request<{ revoked: number }>("/staff/auth/sessions/revoke-all", { method: "POST" }),
   },
   base: BASE,
   /** Public URL that starts the Google OAuth flow (redirect the browser here). */
@@ -498,8 +504,14 @@ export const api = {
       request(`/admin/support/${id}/reply`, { method: "POST", body: JSON.stringify({ message }) }),
     setTicketStatus: (id: string, status: string) =>
       request(`/admin/support/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
-    audit: (page = 1) =>
-      request<{
+    audit: (page = 1, filter: { entity?: string; actorId?: string; action?: string; from?: string; to?: string } = {}) => {
+      const qs = new URLSearchParams({ page: String(page) });
+      if (filter.entity) qs.set("entity", filter.entity);
+      if (filter.actorId) qs.set("actorId", filter.actorId);
+      if (filter.action) qs.set("action", filter.action);
+      if (filter.from) qs.set("from", filter.from);
+      if (filter.to) qs.set("to", filter.to);
+      return request<{
         items: Array<{
           id: string;
           actorType: string;
@@ -510,7 +522,8 @@ export const api = {
           createdAt: string;
         }>;
         total: number;
-      }>(`/admin/audit?page=${page}`),
+      }>(`/admin/audit?${qs.toString()}`);
+    },
   },
 };
 

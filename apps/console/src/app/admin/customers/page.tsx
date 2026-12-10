@@ -112,12 +112,27 @@ export default function AdminCustomersPage() {
 
   async function doRefund() {
     if (!detail) return;
+    const tokens = Number(refund.tokens);
+    const current = detail.balances.find((b) => b.tier === refund.tier)?.balanceTokens ?? 0;
+    if (!Number.isFinite(tokens) || tokens <= 0) {
+      setError(t("adminCustomers.refundInvalidAmount"));
+      return;
+    }
+    const confirmText = t("adminCustomers.refundConfirm", {
+      email: detail.email,
+      tier: refund.tier,
+      tokens: tokens.toLocaleString("id-ID"),
+      before: current.toLocaleString("id-ID"),
+      after: (current + tokens).toLocaleString("id-ID"),
+      reason: refund.reason,
+    });
+    if (!window.confirm(confirmText)) return;
     setBusy(true);
     try {
-      const key = JSON.stringify(["staff-refund", detail.id, refund.tier, Number(refund.tokens), refund.reason]);
+      const key = JSON.stringify(["staff-refund", detail.id, refund.tier, tokens, refund.reason]);
       const operationId = sessionStorage.getItem(key) ?? crypto.randomUUID();
       sessionStorage.setItem(key, operationId);
-      await api.admin.refund(detail.id, refund.tier, Number(refund.tokens), refund.reason, operationId);
+      await api.admin.refund(detail.id, refund.tier, tokens, refund.reason, operationId);
       sessionStorage.removeItem(key);
       setRefund({ tier: "REGULAR", tokens: "", reason: "" });
       await open(detail.id);
@@ -483,6 +498,16 @@ export default function AdminCustomersPage() {
                   value={refund.reason}
                   onChange={(e) => setRefund({ ...refund, reason: e.target.value })}
                 />
+                {detail && refund.tokens !== "" && Number(refund.tokens) > 0 && (
+                  <p className="text-xs text-muted-foreground" role="status">
+                    {t("adminCustomers.refundPreview", {
+                      email: detail.email,
+                      tier: refund.tier,
+                      before: (detail.balances.find((b) => b.tier === refund.tier)?.balanceTokens ?? 0).toLocaleString("id-ID"),
+                      after: ((detail.balances.find((b) => b.tier === refund.tier)?.balanceTokens ?? 0) + Number(refund.tokens)).toLocaleString("id-ID"),
+                    })}
+                  </p>
+                )}
               </div>
             </div>
           )}

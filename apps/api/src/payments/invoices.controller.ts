@@ -1,7 +1,7 @@
 import { Controller, Get, Param, NotFoundException } from "@nestjs/common";
-import { CustomerRole, type AuthUser } from "@pijarai/types";
+import { CustomerRole, StaffPermission, type AuthUser } from "@pijarai/types";
 import { PrismaService } from "../prisma";
-import { CurrentUser, Roles } from "../auth/auth.guard";
+import { CurrentUser, RequirePermission, Roles } from "../auth/auth.guard";
 
 /**
  * Invoices are the paid deposits, presented as a customer-facing document.
@@ -59,6 +59,7 @@ export class InvoicesController {
 
 @Controller("admin/finance/invoices")
 @Roles(CustomerRole.ADMIN)
+@RequirePermission(StaffPermission.FINANCE_READ)
 export class AdminInvoicesController {
   constructor(private readonly prisma: PrismaService) {}
 

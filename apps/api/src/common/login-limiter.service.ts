@@ -21,36 +21,72 @@ export class LoginLimiterService {
 
   constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
 
-  private key(ip: string): string {
-    return `login:fail:${ip}`;
+  private key(identity: string): string {
+    return `login:fail:${identity}`;
   }
 
   async check(ip: string): Promise<LockState> {
-    try {
-      const count = Number((await this.redis.get(this.key(ip))) ?? 0);
-      const ttl = await this.redis.ttl(this.key(ip));
-      return this.toState(count, ttl);
-    } catch {
-      return this.checkLocal(ip);
-    }
+    return this.checkKey(this.key(ip), ip);
   }
 
   async recordFailure(ip: string): Promise<LockState> {
-    try {
-      const count = await this.redis.incr(this.key(ip));
-      if (count === 1) await this.redis.expire(this.key(ip), WINDOW_SECONDS);
-      const ttl = await this.redis.ttl(this.key(ip));
-      return this.toState(count, ttl);
-    } catch {
-      return this.recordLocalFailure(ip);
-    }
+    return this.recordFailureKey(this.key(ip), ip);
   }
 
   async recordSuccess(ip: string): Promise<void> {
+    return this.recordSuccessKey(this.key(ip), ip);
+  }
+
+  /** Staff logins are keyed by normalized email plus IP, not IP alone. */
+  async checkStaff(email: string, ip: string): Promise<LockState> {
+    const identity = this.staffKey(email, ip);
+    return this.checkKey(this.key(identity), identity);
+  }
+
+  async recordStaffFailure(email: string, ip: string): Promise<LockState> {
+    const identity = this.staffKey(email, ip);
+    return this.recordFailureKey(this.key(identity), identity);
+  }
+
+  async recordStaffSuccess(email: string, ip: string): Promise<void> {
+    const identity = this.staffKey(email, ip);
+    return this.recordSuccessKey(this.key(identity), identity);
+  }
+
+  private staffKey(email: string, ip: string): string {
+    return `${email.trim().toLowerCase()}|${ip}`;
+  }
+
+  private async checkKey(key: string, localKey: string): Promise<LockState> {
     try {
-      await this.redis.del(this.key(ip));
+      const count = Number((await this.redis.get(key)) ?? 0);
+      const ttl = await this.redis.ttl(key);
+      return this.toState(count, ttl);
     } catch {
-      this.local.delete(ip);
+      return this.checkLocal(localKey);
+    }
+  }
+
+  private async recordFailureKey(key: string, localKey: string): Promise<LockState> {
+    try {
+      const count = await this.redis.incr(key);
+      if (count === 1) await this.redis.expire(key, WINDOW_SECONDS);
+      const ttl = await this.redis.ttl(key);
+      return this.toState(count, ttl);
+    } catch {
+      return this.recordLocalFailure(localKey);
+    }
+  }
+
+  private async recordSuccessKey(key: string, localKey: string): Promise<void> {
+    // Always clear the local fallback: a failure may have been recorded there
+    // while Redis was down, and Redis can be healthy again by the time the user
+    // succeeds. Leaving it would keep a stale lock alive.
+    this.local.delete(localKey);
+    try {
+      await this.redis.del(key);
+    } catch {
+      // Redis unavailable; the local entry is already cleared.
     }
   }
 

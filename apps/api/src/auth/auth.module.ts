@@ -28,6 +28,6 @@ import { KeysModule } from "../keys/keys.module";
       useClass: JwtAuthGuard,
     },
   ],
-  exports: [AuthService, JwtAuthGuard, RefreshTokenService, GoogleAuthService],
+  exports: [AuthService, StaffService, JwtAuthGuard, RefreshTokenService, GoogleAuthService],
 })
 export class AuthModule {}

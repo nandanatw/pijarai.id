@@ -238,6 +238,22 @@ const id: Dict = {
   "admin.nav.support": "Support",
   "admin.nav.backups": "Backups",
   "admin.nav.audit": "Audit Log",
+  "admin.nav.security": "Keamanan Sesi",
+
+  // ── Admin: staff session security ────────────────────────
+  "adminSecurity.title": "Keamanan sesi staff",
+  "adminSecurity.subtitle": "Tinjau sesi aktif dan cabut akses bila ada dugaan kompromi.",
+  "adminSecurity.sessionsTitle": "Sesi aktif",
+  "adminSecurity.revokeOthers": "Cabut sesi lain",
+  "adminSecurity.revokeAll": "Cabut semua sesi",
+  "adminSecurity.revokeOthersConfirm": "Cabut semua sesi staff lain? Sesi ini tetap aktif.",
+  "adminSecurity.revokeAllConfirm": "Cabut semua sesi termasuk sesi ini? Anda akan diminta masuk ulang.",
+  "adminSecurity.revokedCount": "{count} sesi dicabut.",
+  "adminSecurity.col.created": "Dibuat",
+  "adminSecurity.col.expires": "Kedaluwarsa",
+  "adminSecurity.col.current": "Sesi ini",
+  "adminSecurity.currentYes": "ya",
+  "adminSecurity.currentNo": "tidak",
 
   // ── Admin: overview ──────────────────────────────────────
   "adminOverview.title": "Overview",
@@ -289,6 +305,9 @@ const id: Dict = {
   "adminCustomers.reasonPlaceholder": "Alasan",
   "adminCustomers.creditToVault": "Kredit ke vault",
   "adminCustomers.balanceHint": "Ini yang menambah/mengurangi saldo token yang benar-benar bisa dipakai. Gunakan ini untuk top-up manual.",
+  "adminCustomers.refundPreview": "Pratinjau: {email} · {tier} · saldo {before} → {after}",
+  "adminCustomers.refundConfirm": "Kredit {tokens} token {tier} ke {email}? Saldo {before} → {after}. Alasan: {reason}",
+  "adminCustomers.refundInvalidAmount": "Jumlah token harus lebih dari 0.",
   "adminCustomers.emailVerified": "email terverifikasi",
   "adminCustomers.emailUnverified": "email belum verifikasi",
   "adminCustomers.createTitle": "Buat customer",
@@ -504,6 +523,13 @@ const id: Dict = {
   "adminAudit.col.entity": "Entity",
   "adminAudit.col.entityId": "Entity ID",
   "adminAudit.empty": "Belum ada audit.",
+  "adminAudit.filter.actor": "Actor ID",
+  "adminAudit.filter.action": "Aksi (mis. FINANCE_ADJUST)",
+  "adminAudit.filter.entity": "Entity",
+  "adminAudit.filter.from": "Dari tanggal",
+  "adminAudit.filter.to": "Sampai tanggal",
+  "adminAudit.filter.apply": "Terapkan filter",
+  "adminAudit.filter.reset": "Reset",
 
   // ── Landing ──────────────────────────────────────────────
   "landing.badge": "Platform Reseller API AI",

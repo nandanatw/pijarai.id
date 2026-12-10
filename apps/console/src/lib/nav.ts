@@ -11,6 +11,7 @@ import {
   Plug,
   Scale,
   ScrollText,
+  ShieldCheck,
   Sparkles,
   UserCircle,
   Users,
@@ -48,6 +49,7 @@ export const ADMIN_NAV: NavItem[] = [
   { href: "/admin/support", labelKey: "admin.nav.support", icon: LifeBuoy },
   { href: "/admin/backups", labelKey: "admin.nav.backups", icon: Archive },
   { href: "/admin/audit", labelKey: "admin.nav.audit", icon: ScrollText },
+  { href: "/admin/security", labelKey: "admin.nav.security", icon: ShieldCheck },
 ];
 
 export function navLabel(item: NavItem): string {
