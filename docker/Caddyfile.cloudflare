@@ -31,6 +31,14 @@ api.pijarai.id {
 
 console.pijarai.id {
 	import tls_origin
+	# Legacy host: the console now lives at dashboard.pijarai.id. Keep old links
+	# working with a permanent redirect instead of serving a second origin (a
+	# second origin would also break the exact STAFF_CONSOLE_ORIGIN check).
+	redir https://dashboard.pijarai.id{uri} permanent
+}
+
+dashboard.pijarai.id {
+	import tls_origin
 	encode gzip
 	reverse_proxy console:3002
 }
@@ -43,11 +51,12 @@ docs.pijarai.id {
 
 pijarai.id {
 	import tls_origin
-	@storefront path / /_next/* /favicon.ico
+	# Apex is the public storefront only: the landing page and its assets.
+	@storefront path / /_next/* /favicon.ico /favicon.svg
 	handle @storefront {
 		reverse_proxy console:3002
 	}
 	handle {
-		redir https://console.pijarai.id{uri} permanent
+		redir https://dashboard.pijarai.id{uri} permanent
 	}
 }

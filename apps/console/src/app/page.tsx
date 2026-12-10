@@ -26,7 +26,7 @@ const CAPABILITIES = [
 ] as const;
 
 export default function HomePage() {
-  const consoleUrl = (process.env.NEXT_PUBLIC_CONSOLE_URL ?? (process.env.NODE_ENV === "development" ? "" : "https://console.pijarai.id")).replace(/\/$/, "");
+  const consoleUrl = (process.env.NEXT_PUBLIC_CONSOLE_URL ?? (process.env.NODE_ENV === "development" ? "" : "https://dashboard.pijarai.id")).replace(/\/$/, "");
   const docsUrl = process.env.NEXT_PUBLIC_DOCS_URL ?? "https://docs.pijarai.id";
 
   return (

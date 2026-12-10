@@ -28,6 +28,10 @@ if [ ! -s .env ]; then
   exit 1
 fi
 
+echo "0/4  Menyelaraskan origin console..."
+bash scripts/migrate-console-host.sh
+bash scripts/check-origins.sh
+
 echo "1/4  Build semua image aplikasi sebelum migrasi..."
 "${COMPOSE[@]}" build
 

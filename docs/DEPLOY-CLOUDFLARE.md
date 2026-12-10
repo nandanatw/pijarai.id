@@ -59,7 +59,7 @@ Isi minimal (lihat `docs/GO-LIVE-RUNBOOK.md` untuk daftar lengkap):
 - `POSTGRES_PASSWORD`
 - `ENCRYPTION_KEY` → `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
 - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`
-- `CORS_ORIGINS=https://console.pijarai.id`
+- `CORS_ORIGINS=https://dashboard.pijarai.id`
 - `NINEROUTER_API_KEY_SECRET`, `NINEROUTER_INITIAL_PASSWORD`, `NINEROUTER_JWT_SECRET`,
   `NINEROUTER_MACHINE_ID_SALT`, `NINEROUTER_IMAGE`
 - `SEED_ADMIN_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`
@@ -109,7 +109,7 @@ curl -s https://api.pijarai.id/health/live      # {"ok":true}
 
 ## 4. Onboarding setelah API hidup
 
-1. Buka `https://console.pijarai.id`, login admin (dari `SEED_ADMIN_PASSWORD`).
+1. Buka `https://dashboard.pijarai.id`, login admin (dari `SEED_ADMIN_PASSWORD`).
 2. **Admin → Providers**: isi master key WeizeRouter REGULAR & PREMIUM → **Daftarkan ke 9Router**.
 3. **Admin → Models → Sinkron**: tarik katalog model live, set tier + multiplier.
 4. Buat customer tes, top-up (Tripay sandbox), panggil `/v1/chat/completions`.
@@ -130,7 +130,7 @@ Masalah umum:
 - **TLS gagal (jalur A)**: pastikan port 80/443 terbuka & DNS sudah mengarah ke IP VPS
   (`dig +short api.pijarai.id`).
 - **525/526 (jalur B)**: Origin Cert belum ter-mount atau SSL mode bukan Full (strict).
-- **CORS error di console**: set `CORS_ORIGINS=https://console.pijarai.id` lalu
+- **CORS error di console**: set `CORS_ORIGINS=https://dashboard.pijarai.id` lalu
   `docker compose ... up -d api`.
 - **9Router tak terhubung**: `NINEROUTER_MACHINE_ID_SALT` harus sama antara `.env`
   PijarAI dan container 9Router.

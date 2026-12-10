@@ -15,9 +15,12 @@ FROM deps AS build
 COPY tsconfig.base.json ./
 COPY packages/types packages/types
 COPY apps/console apps/console
-# Next.js embeds the browser API URL during the build.
+# Next.js embeds the browser API URL and the storefront console link during the
+# build (the landing page is prerendered).
 ARG API_BASE_URL
+ARG CONSOLE_BASE_URL
 ENV API_BASE_URL=${API_BASE_URL}
+ENV CONSOLE_BASE_URL=${CONSOLE_BASE_URL}
 RUN pnpm --filter @pijarai/types build && pnpm --filter @pijarai/console build
 
 FROM base AS runtime

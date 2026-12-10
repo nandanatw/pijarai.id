@@ -6,7 +6,7 @@ export default function QuickstartPage() {
 
       <h2>1. Dapatkan API key</h2>
       <p>
-        Buat key di <a href="https://console.pijarai.id/dashboard/keys">PijarAI Console</a>. Key
+        Buat key di <a href="https://dashboard.pijarai.id/dashboard/keys">PijarAI Console</a>. Key
         mentah hanya ditampilkan sekali.
       </p>
 

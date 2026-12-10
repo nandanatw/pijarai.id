@@ -60,7 +60,8 @@ set_kv "REDIS_URL"                  "redis://redis:6379"
 set_kv "ENCRYPTION_KEY"             "$ENC_KEY"
 set_kv "JWT_ACCESS_SECRET"          "$JWT_A"
 set_kv "JWT_REFRESH_SECRET"         "$JWT_R"
-set_kv "CORS_ORIGINS"               "https://console.pijarai.id"
+set_kv "CORS_ORIGINS"               "https://dashboard.pijarai.id"
+set_kv "CONSOLE_BASE_URL"           "https://dashboard.pijarai.id"
 set_kv "UPSTREAM_DRIVER"            "ninrouter"
 set_kv "NINEROUTER_API_KEY_SECRET"  "$NR_API"
 set_kv "NINEROUTER_INITIAL_PASSWORD" "$NR_PW"
@@ -71,7 +72,7 @@ set_kv "NINEROUTER_MACHINE_ID_SALT" "$NR_SALT"
 # image). Override NINEROUTER_IMAGE with a concrete version after generate.
 set_kv "NINEROUTER_IMAGE"           "ghcr.io/decolua/9router:latest"
 set_kv "GRAFANA_ADMIN_PASSWORD"     "$GRAFANA_PW"
-set_kv "STAFF_CONSOLE_ORIGIN"       "https://console.pijarai.id"
+set_kv "STAFF_CONSOLE_ORIGIN"       "https://dashboard.pijarai.id"
 # Production requires email verification (see GO-LIVE-RUNBOOK).
 set_kv "EMAIL_REQUIRE_VERIFICATION" "true"
 

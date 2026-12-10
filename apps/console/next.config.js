@@ -4,6 +4,7 @@ const nextConfig = {
   transpilePackages: ["@pijarai/types"],
   env: {
     NEXT_PUBLIC_API_BASE_URL: process.env.API_BASE_URL ?? "http://localhost:3001",
+    NEXT_PUBLIC_CONSOLE_URL: process.env.CONSOLE_BASE_URL ?? "",
     NEXT_PUBLIC_DOCS_URL: process.env.NEXT_PUBLIC_DOCS_URL ?? "https://docs.pijarai.id",
   },
 };

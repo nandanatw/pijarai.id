@@ -72,7 +72,7 @@ Cloudflare → SSL/TLS → mode **Full**.
 
 ### Akses staf (berbeda dari akun pelanggan)
 
-Sebelum mengalihkan trafik ke versi ini, siapkan backup database dan akses SSH operator. Tetapkan `STAFF_CONSOLE_ORIGIN=https://console.pijarai.id` dan tambahkan origin tersebut ke `CORS_ORIGINS`. Bangun image baru dan terapkan migrasi terlebih dahulu. Dari root repo di VPS, gunakan image **baru** untuk membuat staf pertama, dengan password baru (minimal 16 karakter), bukan password admin seed:
+Sebelum mengalihkan trafik ke versi ini, siapkan backup database dan akses SSH operator. Tetapkan `STAFF_CONSOLE_ORIGIN=https://dashboard.pijarai.id` dan tambahkan origin tersebut ke `CORS_ORIGINS`. Bangun image baru dan terapkan migrasi terlebih dahulu. Dari root repo di VPS, gunakan image **baru** untuk membuat staf pertama, dengan password baru (minimal 16 karakter), bukan password admin seed:
 
 ```bash
 read -rsp 'Password baru staf: ' STAFF_PW; echo
@@ -84,7 +84,7 @@ Untuk instalasi lama, deploy rutin cukup `bash scripts/deploy.sh`; seed tidak
 lagi membuat akun admin. Gunakan `bash scripts/deploy.sh --seed` hanya saat
 bootstrap awal bila paket token belum ada.
 
-Ganti `operator@example.com` dengan email staf. Setelah cutover, masuk melalui `https://console.pijarai.id/staff/login`. Identitas admin lama tidak dimigrasikan otomatis dan login pelanggan tidak memberikan akses staf. Uji logout staf dan pastikan akses admin tertutup sementara sesi pelanggan tetap berjalan. Jangan hapus baris pelanggan lama untuk memigrasikan staf.
+Ganti `operator@example.com` dengan email staf. Setelah cutover, masuk melalui `https://dashboard.pijarai.id/staff/login`. Identitas admin lama tidak dimigrasikan otomatis dan login pelanggan tidak memberikan akses staf. Uji logout staf dan pastikan akses admin tertutup sementara sesi pelanggan tetap berjalan. Jangan hapus baris pelanggan lama untuk memigrasikan staf.
 
 ### 7. Tes
 
