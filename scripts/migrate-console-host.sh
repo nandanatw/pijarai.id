@@ -3,9 +3,9 @@
 # One-way, idempotent .env migration for the console host rename:
 #   console.pijarai.id  ->  dashboard.pijarai.id
 #
-# The API only accepts the exact console origin, and Caddy now serves the console
-# on dashboard.pijarai.id while console.pijarai.id redirects. Leaving .env on the
-# old host would break CORS and the staff origin gate after deploy.
+# The API only accepts the exact console origin, and Caddy serves the console
+# on dashboard.pijarai.id while console.pijarai.id redirects. Any .env still on
+# the old host would break CORS and the staff origin gate after deploy.
 #
 # Only the exact legacy values are rewritten. Anything already customised is left
 # untouched. A single backup (.env.pre-console-rename) is written before the
@@ -49,9 +49,8 @@ write_key() {
 
 changed=0
 
-# STAFF_CONSOLE_ORIGIN is the primary origin the API expects. During the rename
-# window both hosts are served, so the guard must also accept the legacy one
-# (STAFF_CONSOLE_LEGACY_ORIGIN) until the old DNS is retired.
+# STAFF_CONSOLE_ORIGIN must be exactly the host Caddy serves the console on.
+# console.pijarai.id now only redirects, so it must never be accepted.
 staff=$(read_key STAFF_CONSOLE_ORIGIN)
 if [[ "$staff" == "$LEGACY_ORIGIN" || -z "$staff" ]]; then
   backup_once
@@ -59,34 +58,32 @@ if [[ "$staff" == "$LEGACY_ORIGIN" || -z "$staff" ]]; then
   changed=1
 fi
 
+# Retire the dual-host window: remove the legacy origin from the staff gate.
 legacy=$(read_key STAFF_CONSOLE_LEGACY_ORIGIN)
-if [[ "$legacy" != "$LEGACY_ORIGIN" ]]; then
+if [[ -n "$legacy" ]]; then
   backup_once
-  write_key STAFF_CONSOLE_LEGACY_ORIGIN "$LEGACY_ORIGIN"
+  write_key STAFF_CONSOLE_LEGACY_ORIGIN ""
   changed=1
 fi
 
-# CORS_ORIGINS is a comma-separated list. Both hosts may serve the console during
-# the rename window, so ADD the new origin but keep the legacy one until its DNS
-# is retired. Dropping it early breaks whichever host users are still on.
+# CORS_ORIGINS: keep the dashboard origin, drop the legacy one. The legacy host
+# redirects before any app request, so allowing it is an unnecessary surface.
 cors=$(read_key CORS_ORIGINS)
 if [[ -n "$cors" ]]; then
   deduped=""
   IFS=',' read -ra parts <<< "$cors"
   for part in "${parts[@]}"; do
     part=$(printf '%s' "$part" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-    [[ -z "$part" ]] && continue
+    [[ -z "$part" || "$part" == "$LEGACY_ORIGIN" ]] && continue
     case ",$deduped," in
       *",$part,"*) ;;
       *) deduped=${deduped:+$deduped,}$part ;;
     esac
   done
-  for origin in "$NEW_ORIGIN" "$LEGACY_ORIGIN"; do
-    case ",$deduped," in
-      *",$origin,"*) ;;
-      *) deduped=${deduped:+$deduped,}$origin ;;
-    esac
-  done
+  case ",$deduped," in
+    *",$NEW_ORIGIN,"*) ;;
+    *) deduped=${deduped:+$deduped,}$NEW_ORIGIN ;;
+  esac
   if [[ "$deduped" != "$cors" ]]; then
     backup_once
     write_key CORS_ORIGINS "$deduped"

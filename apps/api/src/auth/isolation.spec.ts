@@ -23,12 +23,12 @@ it('requires exact origin and stores only a digest of the revocable staff cookie
   expect(()=>service.requireOrigin()).toThrow();
   expect(()=>service.requireOrigin('https://other.example.org')).toThrow();
   service.requireOrigin('https://console.example.org');
-  // A host rename window accepts exactly two origins, never a lookalike.
-  const legacyWindow = new StaffService(db as never,{get:(key:string)=> key === 'STAFF_CONSOLE_ORIGIN' ? 'https://dashboard.example.org' : 'https://console.example.org'} as never,{verifyPassword:async()=>true} as never,limiter as never);
-  legacyWindow.requireOrigin('https://dashboard.example.org');
-  legacyWindow.requireOrigin('https://console.example.org');
-  expect(()=>legacyWindow.requireOrigin('https://dashboard.example.org.evil.test')).toThrow();
-  expect(()=>legacyWindow.requireOrigin('http://console.example.org')).toThrow();
+  // Exactly one origin is accepted; a lookalike or a second host is rejected.
+  const singleOrigin = new StaffService(db as never,{get:()=> 'https://dashboard.example.org'} as never,{verifyPassword:async()=>true} as never,limiter as never);
+  singleOrigin.requireOrigin('https://dashboard.example.org');
+  expect(()=>singleOrigin.requireOrigin('https://console.example.org')).toThrow();
+  expect(()=>singleOrigin.requireOrigin('https://dashboard.example.org.evil.test')).toThrow();
+  expect(()=>singleOrigin.requireOrigin('http://dashboard.example.org')).toThrow();
   const {cookie,user} = await service.login(staff.email,'password','192.0.2.1');
   expect(user).not.toHaveProperty('passwordHash');
   expect(user).toMatchObject({staffRole:'staff',permissions:[]});

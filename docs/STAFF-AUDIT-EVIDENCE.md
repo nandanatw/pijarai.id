@@ -35,7 +35,7 @@ Automated suites that back the claims above:
 - `apps/api/src/auth/admin-route-matrix.spec.ts` — enumerates all 15 admin controllers from Nest metadata and asserts `/admin` prefix, ADMIN role, no public route, a staff permission on each route, and `finance.mutate` on money mutations.
 - `apps/api/src/auth/staff-principal-matrix.spec.ts` — anonymous, customer bearer, active staff cookie, revoked/expired/disabled staff, missing/wrong/exact Origin, permission allow/deny/owner-bypass, default-deny for a route without permission metadata, and the `AnyStaff` exemption.
 - `apps/api/src/auth/auth.guard.spec.ts` — Origin gate specifics.
-- `apps/api/src/auth/isolation.spec.ts` — legacy customer admin rejection, cookie digest, origin, lockout, session listing/revocation/cleanup, owner identity.
+- `apps/api/src/auth/isolation.spec.ts` — legacy customer admin rejection, cookie digest, single-origin enforcement (lookalike host rejected), lockout, session listing/revocation/cleanup, owner identity.
 - `apps/api/src/common/login-limiter.service.spec.ts` — normalized email+IP keying, lock expiry, success reset, Redis-down local fallback.
 - `apps/api/src/metrics/metrics.service.spec.ts` — staff auth/denial counters.
 - `apps/api/src/billing/*` — balance clamp and idempotency invariants unchanged.
