@@ -138,11 +138,8 @@ export class GoogleAuthService {
           passwordHash: null,
         },
       });
-      await this.prisma.tokenVault.createMany({
-        data: [
-          { customerId: customer.id, tier: TokenTier.REGULAR, balanceTokens: 0n },
-          { customerId: customer.id, tier: TokenTier.PREMIUM, balanceTokens: 0n },
-        ],
+      await this.prisma.tokenVault.create({
+        data: { customerId: customer.id, tier: TokenTier.REGULAR, balanceTokens: 0n },
       });
       await this.keys.ensureMirrorKey(customer.id).catch(() => undefined);
     }

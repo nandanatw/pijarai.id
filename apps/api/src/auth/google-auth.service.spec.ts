@@ -14,7 +14,7 @@ describe("GoogleAuthService.upsertCustomer", () => {
     status?: CustomerStatus;
   }) {
     const created: Record<string, unknown>[] = [];
-    const vaultCreateMany = jest.fn(async () => ({ count: 2 }));
+    const vaultCreate = jest.fn(async () => ({ id: "v1" }));
     const customer = {
       id: "c1",
       email: "user@example.com",
@@ -39,24 +39,24 @@ describe("GoogleAuthService.upsertCustomer", () => {
           return { ...customer, ...data };
         }),
       },
-      tokenVault: { createMany: vaultCreateMany },
+      tokenVault: { create: vaultCreate },
     };
     const config = { get: () => undefined };
     const keys = { ensureMirrorKey: jest.fn(async () => undefined) };
     return {
       service: new GoogleAuthService(prisma as never, config as never, keys as never),
       prisma,
-      vaultCreateMany,
+      vaultCreate,
       keys,
       created,
     };
   }
 
   it("returns an already-linked customer without creating vaults", async () => {
-    const { service, vaultCreateMany } = make({ byGoogle: { id: "c1", status: "ACTIVE", role: "CUSTOMER", email: "u@x", name: "U" } });
+    const { service, vaultCreate } = make({ byGoogle: { id: "c1", status: "ACTIVE", role: "CUSTOMER", email: "u@x", name: "U" } });
     const user = await service.upsertCustomer(profile);
     expect(user.id).toBe("c1");
-    expect(vaultCreateMany).not.toHaveBeenCalled();
+    expect(vaultCreate).not.toHaveBeenCalled();
   });
 
   it("links an existing email account to Google", async () => {
@@ -69,9 +69,9 @@ describe("GoogleAuthService.upsertCustomer", () => {
   });
 
   it("creates a new customer with vaults + mirror key", async () => {
-    const { service, vaultCreateMany, keys, created } = make({ byGoogle: null, byEmail: null });
+    const { service, vaultCreate, keys, created } = make({ byGoogle: null, byEmail: null });
     const user = await service.upsertCustomer(profile);
-    expect(vaultCreateMany).toHaveBeenCalled();
+    expect(vaultCreate).toHaveBeenCalledTimes(1);
     expect(keys.ensureMirrorKey).toHaveBeenCalledWith(user.id);
     expect(created[0]).toEqual(expect.objectContaining({ googleId: "g-123", email: "user@example.com", passwordHash: null }));
   });

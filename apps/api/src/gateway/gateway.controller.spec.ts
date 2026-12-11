@@ -69,6 +69,7 @@ describe("GatewayController streamResponse", () => {
       hold: jest.fn(async () => true),
       checkMonthlyQuota: jest.fn(async () => ({ allowed: true })),
       release: jest.fn(async () => undefined),
+      canonicalVault: jest.fn(async () => ({ id: "v1", monthlyTokenQuota: 0n, tier: TokenTier.REGULAR })),
       settle: jest.fn(async (input: { billedTokens: number }) => ({
         settled: true,
         balanceAfter: 0n,
@@ -81,7 +82,10 @@ describe("GatewayController streamResponse", () => {
     };
     const prisma = {
       usageRecord: { create: jest.fn(async (_input: { data: { requestId: string } }) => ({})), update: jest.fn(async () => ({})) },
-      tokenVault: { findUnique: jest.fn(async () => ({ id: "v1", monthlyTokenQuota: 0n })) },
+      tokenVault: {
+        findUnique: jest.fn(async () => ({ id: "v1", monthlyTokenQuota: 0n })),
+        upsert: jest.fn(async () => ({ id: "v1", monthlyTokenQuota: 0n, tier: TokenTier.REGULAR })),
+      },
     };
     const metrics = { observeRequest: jest.fn(), recordBilled: jest.fn(), holdsCreated: { inc: jest.fn() } };
     const gateway = {

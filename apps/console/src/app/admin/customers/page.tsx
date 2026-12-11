@@ -113,7 +113,7 @@ export default function AdminCustomersPage() {
   async function doRefund() {
     if (!detail) return;
     const tokens = Number(refund.tokens);
-    const current = detail.balances.find((b) => b.tier === refund.tier)?.balanceTokens ?? 0;
+    const current = detail.balances.find((b) => b.tier === (refund.tier || "REGULAR"))?.balanceTokens ?? 0;
     if (!Number.isFinite(tokens) || tokens <= 0) {
       setError(t("adminCustomers.refundInvalidAmount"));
       return;
@@ -347,9 +347,8 @@ export default function AdminCustomersPage() {
                 <TableHead>{t("adminCustomers.col.email")}</TableHead>
                 <TableHead>{t("adminCustomers.col.name")}</TableHead>
                 <TableHead>{t("adminCustomers.col.status")}</TableHead>
-                <TableHead>{t("adminCustomers.col.regular")}</TableHead>
-                <TableHead>{t("adminCustomers.col.premium")}</TableHead>
-                <TableHead className="text-right">{t("adminCustomers.col.actions")}</TableHead>
+<TableHead>{t("adminCustomers.col.balance")}</TableHead>
+                    <TableHead className="text-right">{t("adminCustomers.col.actions")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -369,9 +368,6 @@ export default function AdminCustomersPage() {
                     </TableCell>
                     <TableCell className="tabular-nums">
                       {(r.balances.find((b) => b.tier === "REGULAR")?.balanceTokens ?? 0).toLocaleString("id-ID")}
-                    </TableCell>
-                    <TableCell className="tabular-nums">
-                      {(r.balances.find((b) => b.tier === "PREMIUM")?.balanceTokens ?? 0).toLocaleString("id-ID")}
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
@@ -436,10 +432,12 @@ export default function AdminCustomersPage() {
                 )}
               </p>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 {detail.balances.map((b) => (
                   <div key={b.tier} className="rounded-lg border border-border bg-secondary/40 p-3">
-                    <div className="text-xs uppercase tracking-wide text-muted-foreground">{b.tier}</div>
+                    <div className="text-xs uppercase tracking-wide text-muted-foreground">
+                      {t("adminCustomers.combinedBalance")}
+                    </div>
                     <div className="text-lg font-semibold tabular-nums">{b.balanceTokens.toLocaleString("id-ID")}</div>
                     <div className="text-xs text-muted-foreground">
                       {t("adminCustomers.quotaLabel")}: {b.monthlyQuota > 0 ? b.monthlyQuota.toLocaleString("id-ID") : t("adminCustomers.quotaUnlimited")}
@@ -452,14 +450,6 @@ export default function AdminCustomersPage() {
                 <h4 className="text-sm font-medium">{t("adminCustomers.quotaTitle")}</h4>
                 <p className="text-xs text-muted-foreground">{t("adminCustomers.quotaHint")}</p>
                 <div className="flex gap-2">
-                  <select
-                    value={quota.tier}
-                    onChange={(e) => setQuotaForm({ ...quota, tier: e.target.value })}
-                    className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm"
-                  >
-                    <option value="REGULAR">REGULAR</option>
-                    <option value="PREMIUM">PREMIUM</option>
-                  </select>
                   <Input
                     placeholder={t("adminCustomers.quotaPlaceholder")}
                     inputMode="numeric"
@@ -477,14 +467,6 @@ export default function AdminCustomersPage() {
                 <h4 className="text-sm font-medium">{t("adminCustomers.refundTitle")}</h4>
                 <p className="text-xs text-muted-foreground">{t("adminCustomers.balanceHint")}</p>
                 <div className="flex gap-2">
-                  <select
-                    value={refund.tier}
-                    onChange={(e) => setRefund({ ...refund, tier: e.target.value })}
-                    className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm"
-                  >
-                    <option value="REGULAR">REGULAR</option>
-                    <option value="PREMIUM">PREMIUM</option>
-                  </select>
                   <Input
                     placeholder="token"
                     inputMode="numeric"
@@ -502,9 +484,9 @@ export default function AdminCustomersPage() {
                   <p className="text-xs text-muted-foreground" role="status">
                     {t("adminCustomers.refundPreview", {
                       email: detail.email,
-                      tier: refund.tier,
-                      before: (detail.balances.find((b) => b.tier === refund.tier)?.balanceTokens ?? 0).toLocaleString("id-ID"),
-                      after: ((detail.balances.find((b) => b.tier === refund.tier)?.balanceTokens ?? 0) + Number(refund.tokens)).toLocaleString("id-ID"),
+                      tier: t("adminCustomers.combinedBalance"),
+                      before: (detail.balances.find((b) => b.tier === "REGULAR")?.balanceTokens ?? 0).toLocaleString("id-ID"),
+                      after: ((detail.balances.find((b) => b.tier === "REGULAR")?.balanceTokens ?? 0) + Number(refund.tokens)).toLocaleString("id-ID"),
                     })}
                   </p>
                 )}

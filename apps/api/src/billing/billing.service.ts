@@ -3,16 +3,35 @@ import { TokenTier, type BillingComputation, type VaultBalance } from "@pijarai/
 import { PrismaService } from "../prisma";
 
 /**
- * Token billing: two vaults (REGULAR/PREMIUM). Every balance mutation happens
- * inside a transaction that takes a row lock (`SELECT ... FOR UPDATE`) on the
- * vault, then appends an immutable TokenLedger row.
+ * Token billing.
  *
- * Debit formula (provisional — pending WeizeRouter confirmation):
+ * Customers buy one combined token pool that works for both Regular and Premium
+ * models. Internally we keep a single canonical vault (tier REGULAR) that holds
+ * the spendable balance; `BalanceHold.tier` / `TokenLedger.tier` / `Model.tier`
+ * still record the *model* tier so routing, multiplier and upstream
+ * reconciliation stay correct. The legacy PREMIUM vault is retained as a
+ * zero-balance historical row (see the consolidation migration).
+ *
+ * Every balance mutation happens inside a transaction that takes a row lock
+ * (`SELECT ... FOR UPDATE`) on the canonical vault, then appends an immutable
+ * TokenLedger row.
+ *
+ * Debit formula:
  *   billedTokens = ceil((promptTokens + completionTokens) × multiplier)
  */
 @Injectable()
 export class BillingService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** The single spendable vault for a customer. Creates it if the account predates it. */
+  async canonicalVault(customerId: string) {
+    const vault = await this.prisma.tokenVault.upsert({
+      where: { customerId_tier: { customerId, tier: TokenTier.REGULAR } },
+      update: {},
+      create: { customerId, tier: TokenTier.REGULAR, balanceTokens: 0n },
+    });
+    return vault;
+  }
 
   /**
    * Reserve `tokens` on a vault if `balance - activeHolds >= tokens`.
@@ -256,37 +275,32 @@ export class BillingService {
     });
   }
 
-  /** Vault balances with active holds rolled in (single hold aggregation query). */
+  /**
+   * Balances for the customer's single combined pool. Returns at most one row
+   * so the wallet never splits Regular/Premium again.
+   */
   async getBalances(customerId: string): Promise<VaultBalance[]> {
-    const vaults = await this.prisma.tokenVault.findMany({
-      where: { customerId },
-      orderBy: { tier: "asc" },
+    const vault = await this.prisma.tokenVault.findUnique({
+      where: { customerId_tier: { customerId, tier: TokenTier.REGULAR } },
     });
-    if (vaults.length === 0) return [];
+    if (!vault) return [];
 
-    const holdGroups = await this.prisma.balanceHold.groupBy({
-      by: ["vaultId"],
-      where: { vaultId: { in: vaults.map((v) => v.id) }, status: "ACTIVE" },
+    const holds = await this.prisma.balanceHold.aggregate({
+      where: { vaultId: vault.id, status: "ACTIVE" },
       _sum: { tokens: true },
     });
-    const holdsByVault = new Map(
-      holdGroups.map((g) => [g.vaultId, Number(g._sum.tokens ?? 0n)]),
-    );
+    const activeHolds = Number(holds._sum.tokens ?? 0n);
+    const monthUsed = await this.monthBilledTokens(vault.id);
 
-    return Promise.all(
-      vaults.map(async (vault) => {
-        const activeHolds = holdsByVault.get(vault.id) ?? 0;
-        const monthUsed = await this.monthBilledTokens(vault.id);
-        return {
-          tier: vault.tier as TokenTier,
-          balanceTokens: Number(vault.balanceTokens),
-          activeHolds,
-          availableTokens: Number(vault.balanceTokens) - activeHolds,
-          monthlyQuota: Number(vault.monthlyTokenQuota),
-          monthUsed,
-        };
-      }),
-    );
+    return [{
+      tier: TokenTier.REGULAR,
+      kind: "COMBINED",
+      balanceTokens: Number(vault.balanceTokens),
+      activeHolds,
+      availableTokens: Number(vault.balanceTokens) - activeHolds,
+      monthlyQuota: Number(vault.monthlyTokenQuota),
+      monthUsed,
+    }];
   }
 
   /**

@@ -1,5 +1,5 @@
 import { Controller, Get, Query } from "@nestjs/common";
-import { CustomerRole, CustomerStatus, StaffPermission } from "@pijarai/types";
+import { CustomerRole, CustomerStatus, StaffPermission, TokenTier } from "@pijarai/types";
 // Admin accounts are excluded from the customer list by default (role=CUSTOMER).
 import { PrismaService } from "../prisma";
 import { DiskService } from "../common/disk.service";
@@ -120,7 +120,11 @@ export class AdminOverviewController {
         role: c.role,
         status: c.status,
         createdAt: c.createdAt.toISOString(),
-        balances: c.vaults.map((v) => ({ tier: v.tier, balanceTokens: Number(v.balanceTokens) })),
+        // Only the canonical combined vault is exposed for spending/display; the
+// legacy PREMIUM row is history, not a second balance.
+        balances: c.vaults
+          .filter((v) => v.tier === TokenTier.REGULAR)
+          .map((v) => ({ tier: v.tier, balanceTokens: Number(v.balanceTokens) })),
       })),
       total,
       page: Number(page),

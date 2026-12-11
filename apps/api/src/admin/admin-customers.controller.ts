@@ -30,8 +30,9 @@ class SetStatusDto {
 }
 
 class SetQuotaDto {
+  @IsOptional()
   @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
-  tier!: TokenTier;
+  tier?: TokenTier;
 
   @IsInt()
   @Min(0)
@@ -42,8 +43,10 @@ class RefundDto {
   @IsUUID("4")
   operationId!: string;
 
+  // Optional: the balance is one combined pool, so a tier only labels the ledger.
+  @IsOptional()
   @IsIn([TokenTier.REGULAR, TokenTier.PREMIUM])
-  tier!: TokenTier;
+  tier?: TokenTier;
 
   @IsInt()
   @Min(1)
@@ -116,18 +119,15 @@ export class AdminCustomersController {
       : null;
 
     let initialBalanceAfter: number | null = null;
-    if (dto.initialBalanceTier && dto.initialBalanceTokens && dto.initialBalanceTokens > 0) {
-      const vault = await this.prisma.tokenVault.findUnique({
-        where: { customerId_tier: { customerId: customer.id, tier: dto.initialBalanceTier } },
-      });
-      if (!vault) throw new NotFoundException("Vault not found");
+    if (dto.initialBalanceTokens && dto.initialBalanceTokens > 0) {
+      const vault = await this.billing.canonicalVault(customer.id);
       const result = await this.billing.credit({
         customerId: customer.id,
         vaultId: vault.id,
-        tier: dto.initialBalanceTier,
+        tier: dto.initialBalanceTier ?? TokenTier.REGULAR,
         tokens: dto.initialBalanceTokens,
         type: "ADJUSTMENT",
-        idempotencyKey: `staff:${admin.id}:create:${customer.id}:${dto.initialBalanceTier}`,
+        idempotencyKey: `staff:${admin.id}:create:${customer.id}`,
         auditAction: "FINANCE_ADJUST",
         actorType: "ADMIN",
         adminId: admin.id,
@@ -168,17 +168,14 @@ export class AdminCustomersController {
     return { ok: true, nrKeyId: result.nrKeyId };
   }
 
-  /** Set the optional monthly token quota for a customer's vault (0 = unlimited). */
+  /** Set the optional monthly token quota for the combined pool (0 = unlimited). */
   @Patch(":id/quota")
   async setQuota(
     @CurrentUser() admin: AuthUser,
     @Param("id") id: string,
     @Body() dto: SetQuotaDto,
   ) {
-    const vault = await this.prisma.tokenVault.findUnique({
-      where: { customerId_tier: { customerId: id, tier: dto.tier } },
-    });
-    if (!vault) throw new NotFoundException("Vault not found");
+    const vault = await this.billing.canonicalVault(id);
     await this.prisma.tokenVault.update({
       where: { id: vault.id },
       data: { monthlyTokenQuota: BigInt(dto.monthlyQuota) },
@@ -189,7 +186,7 @@ export class AdminCustomersController {
       action: "CUSTOMER_SET_QUOTA",
       entity: "TokenVault",
       entityId: vault.id,
-      after: { tier: dto.tier, monthlyQuota: dto.monthlyQuota },
+      after: { monthlyQuota: dto.monthlyQuota },
     });
     return { ok: true };
   }
@@ -226,11 +223,15 @@ export class AdminCustomersController {
       status: customer.status,
       emailVerified: customer.emailVerified,
       createdAt: customer.createdAt.toISOString(),
-      balances: customer.vaults.map((v) => ({
-        tier: v.tier,
-        balanceTokens: Number(v.balanceTokens),
-        monthlyQuota: Number(v.monthlyTokenQuota),
-      })),
+      // Combined balance only: the legacy PREMIUM vault is retained for history and
+// must never be presented as a second spendable balance.
+      balances: customer.vaults
+        .filter((v) => v.tier === TokenTier.REGULAR)
+        .map((v) => ({
+          tier: v.tier,
+          balanceTokens: Number(v.balanceTokens),
+          monthlyQuota: Number(v.monthlyTokenQuota),
+        })),
       apiKeys: customer.apiKeys.map((k) => ({
         id: k.id,
         prefix: k.prefix,
@@ -290,14 +291,11 @@ export class AdminCustomersController {
     @Param("id") id: string,
     @Body() dto: RefundDto,
   ) {
-    const vault = await this.prisma.tokenVault.findUnique({
-      where: { customerId_tier: { customerId: id, tier: dto.tier } },
-    });
-    if (!vault) throw new NotFoundException("Vault not found");
+    const vault = await this.billing.canonicalVault(id);
     const result = await this.billing.credit({
       customerId: id,
       vaultId: vault.id,
-      tier: dto.tier,
+      tier: dto.tier ?? TokenTier.REGULAR,
       tokens: dto.tokens,
       type: "REFUND",
       idempotencyKey: `staff:${admin.id}:${dto.operationId}`,

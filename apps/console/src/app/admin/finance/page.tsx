@@ -88,7 +88,9 @@ export default function AdminFinancePage() {
     setError("");
     try {
       await api.admin.createPackage({
-        tier: form.tier,
+        // Combined pool: packages are not sold per tier. REGULAR is the canonical
+        // ledger label for a credit into the single balance.
+        tier: "REGULAR",
         tokens: Number(form.tokens),
         priceIdr: Number(form.priceIdr),
         label: form.label,
@@ -127,14 +129,6 @@ export default function AdminFinancePage() {
               <CardTitle className="text-base">{t("adminFinance.addPackage")}</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">
-              <select
-                value={form.tier}
-                onChange={(e) => setForm({ ...form, tier: e.target.value })}
-                className="h-9 rounded-md border border-border bg-secondary/60 px-3 text-sm"
-              >
-                <option value="REGULAR">REGULAR</option>
-                <option value="PREMIUM">PREMIUM</option>
-              </select>
               <Input
                 placeholder={t("adminFinance.placeholderLabel")}
                 value={form.label}
@@ -183,7 +177,9 @@ export default function AdminFinancePage() {
                     </TableRow>
                   ) : (
                     packages.map((p) => {
-                      const refCost = p.tier === "PREMIUM" ? 29 : 25;
+                      // Combined pool: one blended cost basis (~Rp5 / 1M tokens)
+                      // covers both Regular and Premium, so margin is uniform.
+                      const refCost = 5;
                       const margin = p.priceIdr / (p.tokens / 1_000_000) - refCost;
                       return (
                         <TableRow key={p.id}>

@@ -83,7 +83,10 @@ describe("DepositsService.handleWebhook", () => {
       tokenVault: { findUnique: jest.fn(async () => ({ id: "v1" })) },
     };
 
-    const billing = { credit: jest.fn(async () => ({ credited: true, balanceAfter: deposit.tokens })) };
+    const billing = {
+      credit: jest.fn(async () => ({ credited: true, balanceAfter: deposit.tokens })),
+      canonicalVault: jest.fn(async () => ({ id: "v1" })),
+    };
     const metrics = { deposits: { inc: jest.fn() } };
     const payments = {
       verifyWebhookSignature: jest.fn(() => true),

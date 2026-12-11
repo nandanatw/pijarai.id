@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, Post, Query } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
 import { IsIn, IsInt, IsString, IsUUID, Min } from "class-validator";
 import { TokenTier, CustomerRole, StaffPermission, type AuthUser } from "@pijarai/types";
 import { PrismaService } from "../prisma";
@@ -38,10 +38,7 @@ export class AdminFinanceController {
     @Param("id") customerId: string,
     @Body() dto: AdjustDto,
   ) {
-    const vault = await this.prisma.tokenVault.findUnique({
-      where: { customerId_tier: { customerId, tier: dto.tier } },
-    });
-    if (!vault) throw new NotFoundException("Vault not found");
+    const vault = await this.billing.canonicalVault(customerId);
     const signed = dto.direction === "CREDIT" ? dto.tokens : -dto.tokens;
 
     const result = await this.billing.credit({

@@ -32,11 +32,9 @@ export class CustomersService {
       },
     });
 
-    await this.prisma.tokenVault.createMany({
-      data: [
-        { customerId: customer.id, tier: TokenTier.REGULAR, balanceTokens: 0n },
-        { customerId: customer.id, tier: TokenTier.PREMIUM, balanceTokens: 0n },
-      ],
+    // One combined pool per customer. Premium models spend the same balance.
+    await this.prisma.tokenVault.create({
+      data: { customerId: customer.id, tier: TokenTier.REGULAR, balanceTokens: 0n },
     });
 
     // Best-effort: provision the mirror upstream key. If the upstream is
@@ -81,11 +79,8 @@ export class CustomersService {
       },
     });
 
-    await this.prisma.tokenVault.createMany({
-      data: [
-        { customerId: customer.id, tier: TokenTier.REGULAR, balanceTokens: 0n },
-        { customerId: customer.id, tier: TokenTier.PREMIUM, balanceTokens: 0n },
-      ],
+    await this.prisma.tokenVault.create({
+      data: { customerId: customer.id, tier: TokenTier.REGULAR, balanceTokens: 0n },
     });
 
     // Best-effort mirror key; the admin can provision it later if the upstream

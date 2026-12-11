@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 
 interface Balance {
   tier: string;
+  kind?: "COMBINED";
   balanceTokens: number;
   activeHolds: number;
   availableTokens: number;
@@ -26,6 +27,13 @@ interface PackageRow {
 }
 interface DepositRow { id: string; priceIdr: number; status: string; createdAt: string }
 interface Checkout { id: string; status: string; providerRef: string; checkoutUrl?: string; qrString?: string; expiresAt: string | null }
+
+/** Compact token label: 1_500_000_000 -> "1,5B". */
+function formatTokens(value: number): string {
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toLocaleString("id-ID", { maximumFractionDigits: 1 })}B`;
+  if (value >= 1_000_000) return `${(value / 1_000_000).toLocaleString("id-ID", { maximumFractionDigits: 1 })}M`;
+  return value.toLocaleString("id-ID");
+}
 
 export default function WalletPage() {
   const [balances, setBalances] = useState<Balance[]>([]);
@@ -69,7 +77,10 @@ export default function WalletPage() {
   }
 
   const status = deposits.find((d) => d.id === checkout?.id)?.status ?? checkout?.status;
-  return (
+const total = balances[0];
+      const isEmpty = !loading && !error && (!total || total.balanceTokens <= 0);
+
+      return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("wallet.title")} subtitle={t("wallet.subtitle")} />
       {error && <ErrorNote message={error} onRetry={refresh} />}
@@ -84,24 +95,25 @@ export default function WalletPage() {
       )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {balances.map((b) => (
+        {total ? (
           <StatCard
-            key={b.tier}
-            label={t("dashboard.vault", { tier: b.tier })}
-            value={b.balanceTokens.toLocaleString("id-ID")}
+            label={t("wallet.singlePool")}
+            value={formatTokens(total.balanceTokens)}
             sub={
-              b.monthlyQuota > 0
+              total.monthlyQuota > 0
                 ? t("wallet.quotaUsed", {
-                    used: b.monthUsed.toLocaleString("id-ID"),
-                    quota: b.monthlyQuota.toLocaleString("id-ID"),
+                    used: formatTokens(total.monthUsed),
+                    quota: formatTokens(total.monthlyQuota),
                   })
                 : t("dashboard.availableHolds", {
-                    available: b.availableTokens.toLocaleString("id-ID"),
-                    holds: b.activeHolds.toLocaleString("id-ID"),
+                    available: formatTokens(total.availableTokens),
+                    holds: formatTokens(total.activeHolds),
                   })
             }
           />
-        ))}
+        ) : isEmpty ? (
+          <p className="text-sm text-muted-foreground">{t("wallet.noBalance")}</p>
+        ) : null}
       </div>
 
       <div>
@@ -129,8 +141,7 @@ export default function WalletPage() {
                 <CardTitle className="text-base">{p.label}</CardTitle>
                 <CardDescription>
                   {t("wallet.millionTokens", {
-                    count: (p.tokens / 1_000_000).toLocaleString("id-ID"),
-                    tier: p.tier,
+                    count: formatTokens(p.tokens),
                   })}
                 </CardDescription>
               </CardHeader>

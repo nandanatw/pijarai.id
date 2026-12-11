@@ -48,17 +48,16 @@ export default function DashboardPage() {
       </section>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {balances.map((b) => (
+        {balances.length > 0 && (
           <StatCard
-            key={b.tier}
-            label={t("dashboard.vault", { tier: b.tier })}
-            value={b.balanceTokens.toLocaleString("id-ID")}
+            label={t("dashboard.vault", { tier: "" }).trim()}
+            value={balances[0]!.balanceTokens.toLocaleString("id-ID")}
             sub={t("dashboard.availableHolds", {
-              available: b.availableTokens.toLocaleString("id-ID"),
-              holds: b.activeHolds.toLocaleString("id-ID"),
+              available: balances[0]!.availableTokens.toLocaleString("id-ID"),
+              holds: balances[0]!.activeHolds.toLocaleString("id-ID"),
             })}
           />
-        ))}
+        )}
         <StatCard
           label={t("dashboard.totalRequests")}
           value={totals?.requests?.toLocaleString("id-ID") ?? "—"}

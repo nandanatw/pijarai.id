@@ -82,12 +82,13 @@ export class GatewayController {
     return header.slice(7);
   }
 
-  private async vaultFor(customerId: string, tier: TokenTier) {
-    const vault = await this.prisma.tokenVault.findUnique({
-      where: { customerId_tier: { customerId, tier } },
-    });
-    if (!vault) throw new BadRequestException(`No ${tier} vault for customer`);
-    return vault;
+  /**
+   * Every model tier spends the customer's single combined pool. `tier` is
+   * still passed to holds/usage so routing and reconciliation record which
+   * model class consumed the tokens.
+   */
+  private async vaultFor(customerId: string) {
+    return this.billing.canonicalVault(customerId);
   }
 
   /**
@@ -205,7 +206,7 @@ export class GatewayController {
     const auth = await this.gateway.authenticateSession(user);
     const model = await this.gateway.resolveModel(body.model);
     await this.gateway.assertTierAvailable(model.tier);
-    const vault = await this.vaultFor(auth.customer.id, model.tier);
+    const vault = await this.vaultFor(auth.customer.id);
     const requestId = `req_${randomUUID()}`;
     const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
     if (body.max_tokens === undefined && body.max_completion_tokens === undefined) body.max_tokens = defaultMaxOutput;
@@ -282,7 +283,7 @@ export class GatewayController {
     const auth = await this.gateway.authenticate(rawKey);
     const model = await this.gateway.resolveModel(body.model);
     await this.gateway.assertTierAvailable(model.tier);
-    const vault = await this.vaultFor(auth.customer.id, model.tier);
+    const vault = await this.vaultFor(auth.customer.id);
     const requestId = `req_${randomUUID()}`;
 
     const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);
@@ -579,7 +580,7 @@ export class GatewayController {
     const auth = await this.gateway.authenticate(rawKey);
     const model = await this.gateway.resolveModel(String(body.model));
     await this.gateway.assertTierAvailable(model.tier);
-    const vault = await this.vaultFor(auth.customer.id, model.tier);
+    const vault = await this.vaultFor(auth.customer.id);
     const requestId = `req_${randomUUID()}`;
 
     const defaultMaxOutput = Number(process.env.DEFAULT_MAX_OUTPUT_TOKENS ?? 1024);

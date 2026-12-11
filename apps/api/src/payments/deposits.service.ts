@@ -173,14 +173,13 @@ export class DepositsService {
         }
       }
 
-      const vault = await this.prisma.tokenVault.findUnique({
-        where: { customerId_tier: { customerId: deposit.customerId, tier: deposit.tier as TokenTier } },
-      });
-      if (!vault) throw new BadRequestException("Customer vault missing");
+      const vault = await this.billing.canonicalVault(deposit.customerId);
 
       await this.billing.credit({
         customerId: deposit.customerId,
         vaultId: vault.id,
+        // Deposits fill the combined pool; the ledger still records the tier the
+        // package advertised for reporting.
         tier: deposit.tier as TokenTier,
         tokens: Number(deposit.tokens),
         type: "DEPOSIT",

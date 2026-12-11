@@ -207,6 +207,7 @@ export const api = {
     request<{
       balances: Array<{
         tier: string;
+        kind: "COMBINED";
         balanceTokens: number;
         activeHolds: number;
         availableTokens: number;
@@ -318,10 +319,10 @@ export const api = {
         emailVerified: boolean;
         apiKey: { id: string; key: string; last4: string } | null;
       }>("/admin/customers", { method: "POST", body: JSON.stringify(body) }),
-    setQuota: (id: string, tier: string, monthlyQuota: number) =>
+    setQuota: (id: string, tier: string | undefined, monthlyQuota: number) =>
       request(`/admin/customers/${id}/quota`, {
         method: "PATCH",
-        body: JSON.stringify({ tier, monthlyQuota }),
+        body: JSON.stringify({ ...(tier ? { tier } : {}), monthlyQuota }),
       }),
     provisionMirrorKey: (id: string) =>
       request<{ ok: boolean; nrKeyId: string }>(`/admin/customers/${id}/provision-key`, { method: "POST" }),

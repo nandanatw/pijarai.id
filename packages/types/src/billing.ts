@@ -53,8 +53,14 @@ export interface LedgerEntry {
   reason?: string | null;
 }
 
+/**
+ * A customer spends from ONE combined pool regardless of model tier. `tier` is
+ * kept for backward compatibility and is always the canonical vault tier; the
+ * `kind` field tells the UI to render a single "saldo token" card.
+ */
 export interface VaultBalance {
   tier: TokenTier;
+  kind: "COMBINED";
   balanceTokens: number;
   activeHolds: number;
   availableTokens: number;

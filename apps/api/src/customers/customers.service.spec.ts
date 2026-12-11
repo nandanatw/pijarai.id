@@ -32,9 +32,9 @@ describe("CustomersService.registerByAdmin", () => {
         }),
       },
       tokenVault: {
-        createMany: jest.fn(async ({ data }: { data: Array<{ customerId: string; tier: TokenTier }> }) => {
-          vaults.push(...data);
-          return { count: data.length };
+        create: jest.fn(async ({ data }: { data: { customerId: string; tier: TokenTier } }) => {
+          vaults.push(data);
+          return data;
         }),
       },
     };
@@ -60,8 +60,9 @@ describe("CustomersService.registerByAdmin", () => {
     expect(result.email).toBe("new@example.com");
     expect(result.emailVerified).toBe(true);
     expect(auth.hashPassword).toHaveBeenCalledWith("password123");
-    expect(prisma.tokenVault.createMany).toHaveBeenCalledTimes(1);
-    expect(vaults.map((v) => v.tier)).toEqual([TokenTier.REGULAR, TokenTier.PREMIUM]);
+    expect(prisma.tokenVault.create).toHaveBeenCalledTimes(1);
+    // One combined pool: no separate PREMIUM vault is provisioned.
+    expect(vaults.map((v) => v.tier)).toEqual([TokenTier.REGULAR]);
     expect(keys.ensureMirrorKey).toHaveBeenCalled();
   });
 
