@@ -3,13 +3,14 @@ import Link from "next/link";
 import { ArrowRight, BookOpen, Plug, ShieldCheck, Sparkles, Wallet } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { BrandMark } from "@/components/brand-mark";
+import { LiveNetwork } from "@/components/live-network";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
 export const metadata: Metadata = {
   title: "PijarAI — Satu API, Banyak Kemungkinan.",
   description:
-    "Gateway API AI OpenAI-compatible dengan dua vault token, billing idempotent, dan console untuk mengelola key, saldo, usage, serta playground.",
+    "Gateway API AI OpenAI-compatible dengan satu saldo token untuk semua model, billing idempotent, dan dashboard untuk mengelola key, saldo, usage, serta playground.",
 };
 
 const FEATURES = [
@@ -50,30 +51,36 @@ export default function HomePage() {
 
       <main>
         {/* Hero */}
-        <section className="mx-auto w-full max-w-6xl px-4 pb-16 pt-10 md:px-6 md:pb-24 md:pt-20">
-          <div className="mx-auto max-w-3xl text-center">
-            <Badge variant="outline" className="mb-5 border-brand/40 bg-brand/10 text-brand">
-              {t("landing.badge")}
-            </Badge>
-            <h1 className="text-balance text-4xl font-bold tracking-tight text-foreground sm:text-5xl md:text-6xl">
-              {t("landing.title")}
-            </h1>
-            <p className="mx-auto mt-5 max-w-2xl text-pretty text-base text-muted-foreground sm:text-lg">
-              {t("landing.subtitle")}
-            </p>
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <Button size="lg" asChild>
-                <Link href={`${consoleUrl}/register`}>
-                  {t("auth.submit.register")}
-                  <ArrowRight className="size-4" />
-                </Link>
-              </Button>
-              <Button size="lg" variant="outline" asChild>
-                <a href={docsUrl}>
-                  <BookOpen className="size-4" />
-                  {t("landing.cta.docs")}
-                </a>
-              </Button>
+<section className="mx-auto w-full max-w-6xl px-4 pb-16 pt-10 md:px-6 md:pb-24 md:pt-20">
+          <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-14">
+            <div className="max-w-3xl text-center lg:text-left">
+              <Badge variant="outline" className="mb-5 border-brand/40 bg-brand/10 text-brand">
+                {t("landing.badge")}
+              </Badge>
+              <h1 className="text-balance text-4xl font-bold tracking-tight text-foreground sm:text-5xl md:text-6xl">
+                {t("landing.title")}
+              </h1>
+              <p className="mx-auto mt-5 max-w-2xl text-pretty text-base text-muted-foreground sm:text-lg lg:mx-0">
+                {t("landing.subtitle")}
+              </p>
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
+                <Button size="lg" asChild>
+                  <Link href={`${consoleUrl}/register`}>
+                    {t("auth.submit.register")}
+                    <ArrowRight className="size-4" />
+                  </Link>
+                </Button>
+                <Button size="lg" variant="outline" asChild>
+                  <a href={docsUrl}>
+                    <BookOpen className="size-4" />
+                    {t("landing.cta.docs")}
+                  </a>
+                </Button>
+              </div>
+            </div>
+
+            <div className="mx-auto w-full max-w-md lg:mx-0 lg:justify-self-end">
+              <LiveNetwork />
             </div>
           </div>
 
